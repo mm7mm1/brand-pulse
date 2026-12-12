@@ -1,0 +1,10 @@
+{
+  "last_day": "2026-12-10",
+  "loaded_at": "2026-12-12T00:44:37.957299+00:00",
+  "rows": {
+    "brands": 15,
+    "fct_brand_daily": 5625,
+    "fct_share_of_attention": 5625,
+    "fct_buzz_events": 137
+  }
+}
