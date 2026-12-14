@@ -21,18 +21,26 @@
     clustering, billed serverless compute for a table that fits in one micro-partition. -#}
 
 -- The source restates recent days, so an incremental run rebuilds a trailing window
--- instead of only the dates it has not seen. A backfill of older months is a --full-refresh.
+-- instead of only the dates it has not seen. A backfill of older months is a --full-refresh;
+-- assert_history_matches_the_lake fails the build until it is done.
+{#- DuckDB reads the lake in place, and only a literal bound on the month folder lets it
+    skip the folders before the window: with the bound in a subquery it opened every file
+    (docs/benchmarks.md). The bound is read from this table at run time; the other
+    warehouses read a table and filter on view_date alone. `dbt compile --no-introspect` has
+    no connection to ask, and compiles the filter without the bound. -#}
+{% set lake_from = none %}
+{% if is_incremental() and target.type == 'duckdb' and execute and flags.INTROSPECT is not false %}
+    {% set last_day = run_query('select max(view_date) from ' ~ this).columns[0].values()[0] %}
+    {% if last_day %}
+        {% set lake_from = (last_day - modules.datetime.timedelta(days=var('lookback_days'))).strftime('%Y-%m') %}
+    {% endif %}
+{% endif %}
+
 with pageviews as (
     select * from {{ ref('stg_wiki__pageviews') }}
     {% if is_incremental() %}
-    -- An empty target (max is null) rebuilds everything instead of loading nothing forever
-    where view_date >= (
-        select coalesce(
-            cast({{ dbt.dateadd('day', -var('lookback_days'), 'max(view_date)') }} as date),
-            cast('1900-01-01' as date)
-        )
-        from {{ this }}
-    )
+    where view_date >= {{ window_start() }}
+        {% if lake_from %}and _lake_month >= '{{ lake_from }}'{% endif %}
     {% endif %}
 )
 

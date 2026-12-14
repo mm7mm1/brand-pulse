@@ -24,5 +24,9 @@ models:
         data_tests: [not_null]
       - name: _loaded_at
         data_tests: [not_null]
+      - name: _lake_month
+        description: >
+          The lake folder of the row (YYYY-MM). An incremental fct_brand_daily filters on it
+          so DuckDB skips the folders before its window instead of opening every file.
   - name: stg_brands
     description: The brand registry, as loaded from the seed.

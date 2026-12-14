@@ -19,3 +19,20 @@
     cast({{ numerator }} as {{ type_double() }})
         / nullif(cast({{ denominator }} as {{ type_double() }}), 0)
 {%- endmacro %}
+
+
+{% macro month_key(d) -%}
+    {{ return(adapter.dispatch('month_key')(d)) }}
+{%- endmacro %}
+
+{% macro default__month_key(d) -%}
+    to_char({{ d }}, 'YYYY-MM')
+{%- endmacro %}
+
+{% macro bigquery__month_key(d) -%}
+    format_date('%Y-%m', {{ d }})
+{%- endmacro %}
+
+{% macro duckdb__month_key(d) -%}
+    strftime({{ d }}, '%Y-%m')
+{%- endmacro %}

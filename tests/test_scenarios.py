@@ -11,6 +11,7 @@ from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
+import duckdb
 import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.parquet as pq
@@ -121,7 +122,9 @@ def test_correction_older_than_the_lookback_is_found_and_fixed_by_full_refresh(w
         return table.set_column(table.schema.get_field_index("views"), "views", views)
 
     ws.rewrite_slice("nike", f"{corrected_day:%Y-%m}", correct)
-    ws.build("a.duckdb")  # incremental: the window does not reach day -40
+    # incremental: the window does not reach day -40, and the build says so
+    res = ws.dbt("a.duckdb", "build")
+    assert not res.success and failed(res) == {"assert_history_matches_the_lake"}
     ws.build("b.duckdb", "--full-refresh")
 
     report = ws.reconcile("a.duckdb", "b.duckdb", spec("fct_brand_daily"))
@@ -133,6 +136,26 @@ def test_correction_older_than_the_lookback_is_found_and_fixed_by_full_refresh(w
 
     ws.build("a.duckdb", "--full-refresh")
     assert ws.reconcile("a.duckdb", "b.duckdb").ok
+
+
+def test_incremental_duckdb_run_reads_only_the_recent_lake_folders(ws):
+    ws.build("a.duckdb")
+    ws.ingest(END - timedelta(days=4), END)
+    ws.build("a.duckdb")
+    compiled = next((ws.root / "target" / "compiled").rglob("fct_brand_daily.sql")).read_text()
+    last_built = END - timedelta(days=5)
+    window_month = (last_built - timedelta(days=3)).strftime("%Y-%m")
+    assert f"_lake_month >= '{window_month}'" in compiled
+
+
+def test_a_registry_edit_fails_until_a_full_refresh(ws):
+    ws.build("a.duckdb")
+    con = duckdb.connect(str(ws.root / "a.duckdb"))
+    con.execute("update config.brands set category = 'apparel' where brand_id = 'nike'")
+    con.close()
+    # dbt test, not build: build would reseed the registry from the repository's CSV
+    res = ws.dbt("a.duckdb", "test", "--select", "assert_marts_match_the_registry")
+    assert not res.success and failed(res) == {"assert_marts_match_the_registry"}
 
 
 def test_duplicate_records_fail_the_build_and_are_named(ws):

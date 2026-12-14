@@ -74,6 +74,9 @@ unit_tests:
       Shares divide by the category's total for the day. A category with zero views gets a
       null share instead of a division-by-zero error (BigQuery and Snowflake raise on x / 0).
     model: fct_share_of_attention
+    overrides:
+      macros:
+        is_incremental: false
     given:
       - input: ref('fct_brand_daily')
         rows:

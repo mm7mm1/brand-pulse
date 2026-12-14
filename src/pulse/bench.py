@@ -55,7 +55,7 @@ class Phase:
     warehouse_seconds: float | None = None  # execution time the warehouse reports
     estimated_usd: float | None = None
     notes: str = ""
-    nodes: dict[str, float] = field(default_factory=dict)  # dbt model -> execution seconds
+    nodes: dict[str, float] = field(default_factory=dict)  # dbt model or test -> execution seconds
 
     def summary(self) -> dict[str, Any]:
         w = self.wall_seconds
@@ -220,7 +220,7 @@ class Bench:
         phase.nodes = {
             r.node.name: round(r.execution_time or 0, 3)
             for r in results
-            if getattr(r.node, "resource_type", None) in ("model", "seed")
+            if getattr(r.node, "resource_type", None) in ("model", "seed", "test")
         }
         if self.kind == "bigquery":
             phase.bytes_scanned = sum(int(r.get("bytes_processed") or 0) for r in responses)
