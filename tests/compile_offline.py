@@ -52,7 +52,8 @@ def compile_offline(target: str, target_path: Path, incremental: bool = False) -
                 "compile",
                 "--project-dir", str(TRANSFORM),
                 "--profiles-dir", str(TRANSFORM),
-                "--target-path", str(target_path),
+                # dbt resolves a relative target path against the project dir, not the cwd
+                "--target-path", str(target_path.resolve()),
                 "--no-introspect",
                 "--no-populate-cache",
                 "--no-partial-parse",
