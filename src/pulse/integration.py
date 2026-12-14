@@ -12,7 +12,7 @@ target, and the two must agree - in full and in hierarchical reconciliation - af
     correction     the source restates its last days; load, dbt build (incremental): parity,
                    and the target's profiles change on exactly the restated days
     repeat         load and build again with no new data: parity, profiles unchanged
-    failure        a dbt build that fails at its first table model leaves the marts
+    failure        a dbt build that fails at its first mart (an invalid variable) leaves the marts
                    unchanged; on Snowflake also a load that fails before COMMIT leaves
                    bronze unchanged; on BigQuery also a build refused by maximum_bytes_billed
     recovery       the next normal load and build: parity again
@@ -315,7 +315,10 @@ class Integration:
         self.build()
         if changed := self.changed(before, self.profiles(MARTS)):
             raise RuntimeError(f"a repeated run with no new data changed the marts: {changed[:10]}")
-        return ["profiles unchanged (within tolerance) after a repeated load and build", *self.parity()]
+        return [
+            "profiles unchanged (within tolerance) after a repeated load and build",
+            *self.parity(),
+        ]
 
     def failure(self) -> list[str]:
         detail = []
@@ -335,7 +338,7 @@ class Integration:
         self.target.publish(Path(self.bench.lake_uri))
         before = self.profiles(MARTS)
         broken: list[tuple[str, dict[str, str]]] = [
-            ("dbt build failing at its first table model", {}),
+            ("dbt build failing at its first mart", {}),
         ]
         if self.target.kind == "bigquery":
             broken.append(

@@ -39,6 +39,10 @@ jobs:
           python tests/make_sample_lake.py data/lake
           (cd transform && dbt build --profiles-dir .)
           python dashboard/export_snapshot.py snapshot
+      # The cloud integration scenario with a second DuckDB file as the target: full
+      # refresh, correction, repeat, a failed build and recovery, all reconciled
+      - name: Integration scenario on DuckDB
+        run: pulse integration --warehouse duckdb --report integration-duckdb.json
 
   # A job of its own: mypy 2.x and dbt-core need incompatible pathspec versions,
   # and type checking src and dashboard does not need dbt.
