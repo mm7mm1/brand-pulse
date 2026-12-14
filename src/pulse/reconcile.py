@@ -28,6 +28,7 @@ brand and day differ, not only that something does.
 from __future__ import annotations
 
 import json
+import time
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any
@@ -95,7 +96,6 @@ SPECS: tuple[TableSpec, ...] = (
             "views_7d_avg",
             "views_wow_change",
         ),
-        timestamps=("_loaded_at",),
     ),
     TableSpec(
         "gold",
@@ -123,6 +123,7 @@ class TableReport:
     mode: str = "full"
     rows_fetched: int = 0  # rows moved from the warehouses to this process, both sides
     notes: list[str] = field(default_factory=list)
+    seconds: float = 0.0
 
     @property
     def ok(self) -> bool:
@@ -146,7 +147,12 @@ class Report:
         lines = [f"# Reconciliation: {self.left} vs {self.right}", ""]
         lines.append(f"Result: **{'PASS' if self.ok else 'FAIL'}**")
         for t in self.tables:
-            lines += ["", f"## {t.table}", "", f"Mode: {t.mode}, rows fetched: {t.rows_fetched}."]
+            lines += [
+                "",
+                f"## {t.table}",
+                "",
+                f"Mode: {t.mode}, rows fetched: {t.rows_fetched}, {t.seconds:.2f} s.",
+            ]
             lines += [f"Note: {n}" for n in t.notes]
             lines += ["", "| check | result | detail |", "|---|---|---|"]
             for c in t.checks:
@@ -169,6 +175,7 @@ class Report:
                         "ok": t.ok,
                         "mode": t.mode,
                         "rows_fetched": t.rows_fetched,
+                        "seconds": round(t.seconds, 3),
                         "notes": t.notes,
                         "checks": [vars(c) for c in t.checks],
                     }
@@ -475,34 +482,40 @@ def reconcile(
     self_tests: dict[int, tuple[bool, str]] = {}
     tables = []
     for spec in specs:
-        if options.exact:
-            spec = replace(spec, abs_tolerance={}, rel_tolerance=0.0)
-            tables.append(_full(left, right, spec, ["exact: every tolerance is zero"]))
-            continue
-        mode, notes = options.mode, []
-        if mode == "auto":
-            n = max(_count(left, spec), _count(right, spec))
-            mode = "full" if n <= options.full_threshold_rows else "hierarchical"
-            notes.append(
-                f"auto: {n} rows on the larger side, threshold {options.full_threshold_rows}"
-            )
-        if mode == "hierarchical":
-            for session in (left, right):
-                if id(session) not in self_tests:
-                    self_tests[id(session)] = _self_test(session)
-            failed = [
-                f"{s.kind}: {self_tests[id(s)][1]}"
-                for s in (left, right)
-                if not self_tests[id(s)][0]
-            ]
-            if failed:
-                notes.append("checksum self-test failed, compared in full - " + "; ".join(failed))
-                mode = "full"
-        if mode == "full":
-            tables.append(_full(left, right, spec, notes))
-        else:
-            tables.append(_hierarchical(left, right, spec, options, notes))
+        started = time.perf_counter()
+        tables.append(_one(left, right, spec, options, self_tests))
+        tables[-1].seconds = time.perf_counter() - started
     return Report(left_name or left.kind, right_name or right.kind, tables)
+
+
+def _one(
+    left: Session,
+    right: Session,
+    spec: TableSpec,
+    options: Options,
+    self_tests: dict[int, tuple[bool, str]],
+) -> TableReport:
+    if options.exact:
+        spec = replace(spec, abs_tolerance={}, rel_tolerance=0.0)
+        return _full(left, right, spec, ["exact: every tolerance is zero"])
+    mode, notes = options.mode, []
+    if mode == "auto":
+        n = max(_count(left, spec), _count(right, spec))
+        mode = "full" if n <= options.full_threshold_rows else "hierarchical"
+        notes.append(f"auto: {n} rows on the larger side, threshold {options.full_threshold_rows}")
+    if mode == "hierarchical":
+        for session in (left, right):
+            if id(session) not in self_tests:
+                self_tests[id(session)] = _self_test(session)
+        failed = [
+            f"{s.kind}: {self_tests[id(s)][1]}" for s in (left, right) if not self_tests[id(s)][0]
+        ]
+        if failed:
+            notes.append("checksum self-test failed, compared in full - " + "; ".join(failed))
+            mode = "full"
+    if mode == "full":
+        return _full(left, right, spec, notes)
+    return _hierarchical(left, right, spec, options, notes)
 
 
 def _count(session: Session, spec: TableSpec) -> int:

@@ -75,6 +75,13 @@ def main(argv: list[str] | None = None) -> None:
     brec.add_argument("--repeats", type=int, default=3)
     brec.add_argument("--out", type=Path, default=config.REPO_ROOT / "bench" / "results")
 
+    integ = sub.add_parser("integration", help="end-to-end run against the DuckDB reference")
+    integ.add_argument(
+        "--warehouse", default="duckdb", help="duckdb, snowflake, bigquery:<project>"
+    )
+    integ.add_argument("--report", type=Path, help="write the JSON result here")
+    integ.add_argument("--keep", action="store_true", help="skip cleanup, keep the workdir")
+
     args = parser.parse_args(argv)
 
     # Cloud Run sets CLOUD_RUN_JOB; locally the logs stay human-readable
@@ -91,6 +98,8 @@ def main(argv: list[str] | None = None) -> None:
 
         path = run_bench_reconcile(args.brands, args.days, args.end, args.repeats, args.out)
         sys.stdout.write(path.read_text())
+    elif args.command == "integration":
+        integration_cmd(args)
     elif args.command == "check-registry":
         check_registry(config.load_brands())
     else:
@@ -146,6 +155,29 @@ def reconcile_cmd(args: argparse.Namespace) -> None:
     sys.stdout.write(markdown)
     if not report.ok:
         raise SystemExit(f"reconciliation failed: {', '.join(report.failures())}")
+
+
+def integration_cmd(args: argparse.Namespace) -> None:
+    import json
+
+    from pulse.integration import Integration, IntegrationFailed
+
+    try:
+        result = Integration(args.warehouse, keep=args.keep).run()
+    except IntegrationFailed as e:
+        result = e.result
+    if args.report:
+        args.report.write_text(json.dumps(result, indent=2) + "\n")
+    for step in result["steps"]:
+        sys.stdout.write(
+            f"{'pass' if step['ok'] else 'FAIL'} {step['name']} ({step['seconds']} s)\n"
+        )
+        for line in step["detail"]:
+            sys.stdout.write(f"    {line}\n")
+    for line in result["cleanup"]:
+        sys.stdout.write(f"cleanup: {line}\n")
+    if not result["ok"]:
+        raise SystemExit(f"integration run on {args.warehouse} failed")
 
 
 def bench_cmd(args: argparse.Namespace) -> None:
