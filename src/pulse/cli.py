@@ -45,6 +45,15 @@ def main(argv: list[str] | None = None) -> None:
     rec.add_argument("--table", action="append", help="schema.table or table (repeatable)")
     rec.add_argument("--report", type=Path, help="write the markdown report here")
     rec.add_argument("--json", type=Path, help="write the JSON report here")
+    rec.add_argument(
+        "--mode",
+        choices=("auto", "full", "hierarchical"),
+        default="auto",
+        help="full: every row; hierarchical: partition profiles, then mismatched partitions",
+    )
+    rec.add_argument("--exact", action="store_true", help="full comparison, zero tolerances")
+    rec.add_argument("--full-threshold-rows", type=int, default=50_000)
+    rec.add_argument("--max-drill-partitions", type=int, default=20)
 
     bench = sub.add_parser("bench", help="measured benchmark on a synthetic dataset")
     bench.add_argument("--warehouse", default="duckdb", help="duckdb, bigquery, snowflake")
@@ -59,6 +68,13 @@ def main(argv: list[str] | None = None) -> None:
     bench.add_argument("--sf-usd-per-credit", type=float, default=3.0)
     bench.add_argument("--sf-warehouse-size", default="X-Small")
 
+    brec = sub.add_parser("bench-reconcile", help="full against hierarchical reconciliation")
+    brec.add_argument("--brands", type=int, default=150)
+    brec.add_argument("--days", type=int, default=730)
+    brec.add_argument("--end", type=date.fromisoformat, default=date(2026, 11, 30))
+    brec.add_argument("--repeats", type=int, default=3)
+    brec.add_argument("--out", type=Path, default=config.REPO_ROOT / "bench" / "results")
+
     args = parser.parse_args(argv)
 
     # Cloud Run sets CLOUD_RUN_JOB; locally the logs stay human-readable
@@ -70,6 +86,11 @@ def main(argv: list[str] | None = None) -> None:
         reconcile_cmd(args)
     elif args.command == "bench":
         bench_cmd(args)
+    elif args.command == "bench-reconcile":
+        from pulse.bench_reconcile import run_bench_reconcile
+
+        path = run_bench_reconcile(args.brands, args.days, args.end, args.repeats, args.out)
+        sys.stdout.write(path.read_text())
     elif args.command == "check-registry":
         check_registry(config.load_brands())
     else:
@@ -107,12 +128,13 @@ def load_snowflake(lake: str) -> None:
 
 
 def reconcile_cmd(args: argparse.Namespace) -> None:
-    from pulse.reconcile import reconcile, select_specs
+    from pulse.reconcile import Options, reconcile, select_specs
     from pulse.warehouses import open_session
 
+    options = Options(args.mode, args.exact, args.full_threshold_rows, args.max_drill_partitions)
     left, right = open_session(args.left), open_session(args.right)
     try:
-        report = reconcile(left, right, select_specs(args.table), args.left, args.right)
+        report = reconcile(left, right, select_specs(args.table), args.left, args.right, options)
     finally:
         left.close()
         right.close()
@@ -164,3 +186,7 @@ def check_registry(brands: list[config.Brand]) -> None:
     if problems:
         raise SystemExit("brand registry: " + "; ".join(problems))
     print(f"registry ok: {len(brands)} brands, current titles canonical, former ones redirect")
+
+
+if __name__ == "__main__":
+    main()

@@ -36,7 +36,7 @@ import pyarrow.parquet as pq
 from pulse.config import REPO_ROOT
 from pulse.ingest import run as ingest
 from pulse.lake import Lake
-from pulse.reconcile import reconcile
+from pulse.reconcile import Options, reconcile
 from pulse.synthetic import SyntheticClient, synthetic_brands, write_registry
 from pulse.warehouses import DuckDBSession, QueryStats, Session, open_session
 
@@ -275,16 +275,19 @@ class Bench:
             self.phases.append(phase)
 
     def reconciliation(self) -> None:
-        def run_reconcile() -> None:
+        def run_reconcile(mode: str) -> None:
             left, right = open_session_for(self), open_session_for(self)
-            report = reconcile(left, right)
+            report = reconcile(left, right, options=Options(mode=mode))
             left.close()
             right.close()
             if not report.ok:
                 raise RuntimeError(f"self-reconciliation failed: {report.failures()}")
 
-        phase = self.timed("reconcile_self", run_reconcile)
-        phase.notes = "all reconciled tables pulled twice and compared locally"
+        # reconcile_self keeps its name and full mode, so results stay comparable over time
+        phase = self.timed("reconcile_self", lambda: run_reconcile("full"))
+        phase.notes = "full mode: all reconciled tables pulled twice and compared locally"
+        phase = self.timed("reconcile_hierarchical", lambda: run_reconcile("hierarchical"))
+        phase.notes = "hierarchical mode: partition profiles only, as the tables agree"
 
     # -- driver ------------------------------------------------------------------------
 
@@ -349,10 +352,21 @@ def environment() -> dict[str, Any]:
             text=True,
             check=True,
         ).stdout.strip()
+        # uncommitted changes make the sha alone an incomplete description of the code
+        dirty = bool(
+            subprocess.run(
+                ["git", "status", "--porcelain", "--", "src", "transform"],
+                cwd=REPO_ROOT,
+                capture_output=True,
+                text=True,
+                check=True,
+            ).stdout.strip()
+        )
     except (OSError, subprocess.CalledProcessError):
-        sha = None
+        sha, dirty = None, None
     return {
         "git_sha": sha,
+        "git_dirty": dirty,
         "platform": platform.platform(),
         "machine": platform.machine(),
         "cpu_count": os.cpu_count(),

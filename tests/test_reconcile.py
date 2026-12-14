@@ -139,9 +139,14 @@ def test_type_family_change_fails_schema():
     assert not schema.ok and "views integer vs string" in schema.message
 
 
-def test_normalize_keeps_fractional_decimals_as_float():
+def test_fractional_decimals_stay_exact_and_compare_by_value():
     table = normalize(pa.table({"X": pa.array([Decimal("0.3333333")], pa.decimal128(38, 7))}))
-    assert table.schema.field("x").type == pa.float64()
+    assert table.schema.field("x").type == pa.decimal128(38, 7)
+    narrow = duckdb_like(views=pa.array([Decimal("10.5"), 30, 20], pa.decimal128(10, 1)))
+    wide = duckdb_like(views=pa.array([Decimal("10.50"), 30, 20], pa.decimal128(20, 2)))
+    assert all(c.ok for c in compare(narrow, wide, SPEC))
+    off_by_a_cent = duckdb_like(views=pa.array([Decimal("10.51"), 30, 20], pa.decimal128(20, 2)))
+    assert not results(compare(narrow, off_by_a_cent, SPEC))["values"].ok
 
 
 def test_select_specs_accepts_short_and_qualified_names():
