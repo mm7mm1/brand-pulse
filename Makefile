@@ -32,6 +32,7 @@ test:
 lint:
 	$(BIN)/ruff check src tests dashboard
 	$(BIN)/ruff format --check src tests dashboard
+	$(BIN)/mypy
 
 sample:               ## synthetic lake for offline runs (what CI builds on)
 	$(BIN)/python tests/make_sample_lake.py data/lake

@@ -16,7 +16,7 @@ dependencies = [
 transform = ["dbt-core==1.10.8", "dbt-duckdb==1.9.6"]
 bigquery = ["dbt-core==1.10.8", "dbt-bigquery==1.10.3", "google-cloud-bigquery[pandas]>=3.25,<4"]
 dashboard = ["streamlit==1.40.1", "duckdb==1.1.3"]
-dev = ["pytest==8.3.3", "ruff==0.17.7"]
+dev = ["pytest==8.3.3", "ruff==0.17.7", "mypy==2.4.1", "types-requests==2.33.0.20261030"]
 
 [project.scripts]
 pulse = "pulse.cli:main"
@@ -34,3 +34,15 @@ target-version = "py311"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP"]
+
+[tool.mypy]
+files = ["src", "dashboard"]
+python_version = "3.11"
+check_untyped_defs = true
+warn_unused_ignores = true
+warn_redundant_casts = true
+
+[[tool.mypy.overrides]]
+# pyarrow ships no type information, and the BigQuery client is an optional extra that CI does not install.
+module = ["pyarrow.*", "google.cloud.*"]
+ignore_missing_imports = true

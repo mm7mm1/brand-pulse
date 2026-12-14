@@ -19,6 +19,8 @@ jobs:
         run: |
           ruff check src tests dashboard
           ruff format --check src tests dashboard
+      - name: Type check
+        run: mypy
       - name: Unit tests
         run: pytest -q
       # The whole dbt DAG on a synthetic lake written by the real ingestion code:
