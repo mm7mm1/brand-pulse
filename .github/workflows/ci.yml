@@ -19,8 +19,6 @@ jobs:
         run: |
           ruff check src tests dashboard
           ruff format --check src tests dashboard
-      - name: Type check
-        run: mypy
       - name: Unit tests
         run: pytest -q
       # The whole dbt DAG on a synthetic lake written by the real ingestion code:
@@ -30,6 +28,19 @@ jobs:
           python tests/make_sample_lake.py data/lake
           (cd transform && dbt build --profiles-dir .)
           python dashboard/export_snapshot.py snapshot
+
+  # A job of its own: mypy 2.x and dbt-core need incompatible pathspec versions,
+  # and type checking src and dashboard does not need dbt.
+  typecheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: pip install -e ".[dashboard,typecheck]"
+      - run: mypy
 
   terraform:
     runs-on: ubuntu-latest

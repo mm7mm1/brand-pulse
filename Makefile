@@ -2,7 +2,7 @@ VENV := .venv
 BIN  := $(CURDIR)/$(VENV)/bin
 DBT  := cd transform && DBT_PROFILES_DIR=. $(BIN)/dbt
 
-.PHONY: setup ingest backfill transform freshness pipeline dashboard test lint sample docs
+.PHONY: setup ingest backfill transform freshness pipeline dashboard test lint typecheck sample docs
 
 setup:                ## local env: ingestion, dbt-duckdb, dashboard, dev tools
 	python3.11 -m venv $(VENV)
@@ -32,7 +32,11 @@ test:
 lint:
 	$(BIN)/ruff check src tests dashboard
 	$(BIN)/ruff format --check src tests dashboard
-	$(BIN)/mypy
+
+typecheck:            ## mypy in its own venv: it and dbt-core need incompatible pathspec versions
+	python3.11 -m venv .venv-typecheck
+	.venv-typecheck/bin/pip install -q -e ".[dashboard,typecheck]"
+	.venv-typecheck/bin/mypy
 
 sample:               ## synthetic lake for offline runs (what CI builds on)
 	$(BIN)/python tests/make_sample_lake.py data/lake

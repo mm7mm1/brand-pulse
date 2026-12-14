@@ -16,7 +16,9 @@ dependencies = [
 transform = ["dbt-core==1.10.8", "dbt-duckdb==1.9.6"]
 bigquery = ["dbt-core==1.10.8", "dbt-bigquery==1.10.3", "google-cloud-bigquery[pandas]>=3.25,<4"]
 dashboard = ["streamlit==1.40.1", "duckdb==1.1.3"]
-dev = ["pytest==8.3.3", "ruff==0.17.7", "mypy==2.4.1", "types-requests==2.33.0.20261030"]
+dev = ["pytest==8.3.3", "ruff==0.17.7"]
+# Separate from dev: mypy 2.x needs pathspec>=1.0, while dbt-core 1.10 pins pathspec<0.13.
+typecheck = ["mypy==2.4.1", "types-requests==2.33.0.20261030"]
 
 [project.scripts]
 pulse = "pulse.cli:main"
