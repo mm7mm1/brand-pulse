@@ -40,12 +40,41 @@ be turned off and is warm after the first repeat.
 
 ## Cost model
 
-Costs are estimates computed from measured quantities and list prices passed as flags:
+Every cost the harness prints is an estimate from what the warehouse reported, at list
+prices passed as flags (`pulse.cost`). No cloud run has been made, so no cost here is
+measured, and no cross-warehouse cost comparison is published.
 
-- BigQuery on-demand: `bytes_billed / 2^40 * --bq-usd-per-tib` (default 6.25).
-- Snowflake: `execution_seconds / 3600 * credits_per_hour(size) * --sf-usd-per-credit`
-  (default 3.0, X-Small = 1 credit an hour). This undercounts: it excludes the 60 s minimum
-  billed on each resume and the idle time before auto-suspend (60 s in `infra/snowflake`).
+**BigQuery** (on demand): `bytes_billed / 2^40 * --bq-usd-per-tib` (default 6.25).
+`bytes_billed` comes from each job and already includes BigQuery's minimum of 10 MB per
+table a query reads, which dominates at this data size. The monthly free tier is not
+subtracted. Storage of a few MB is not priced.
+
+**Snowflake**: a warehouse bills per second while it runs, at least 60 seconds per resume,
+and runs on for AUTO_SUSPEND seconds after its last query. The estimate rebuilds those
+periods from the queries' start and end times (`query_history_by_session`):
+
+| Input | Source | Effect |
+|---|---|---|
+| queries less than AUTO_SUSPEND apart | start and end times | one running period |
+| each period | last end - first start + AUTO_SUSPEND | billed at least 60 s |
+| warehouse size | `--sf-warehouse-size` | credits per hour: X-Small 1, Small 2, Medium 4, ... |
+| price per credit | `--sf-usd-per-credit` (default 3.0) | depends on edition, region and contract |
+| cloud services | `credits_used_cloud_services` | billed only above 10% of the day's warehouse credits; reported, and counted above 10% of this run's |
+| storage | bytes left behind | priced only with a price given; the transient bronze table of a few MB is noise |
+
+Summing execution times instead - what the first version of this harness did - undercounts
+badly for short queries: three 2-second queries 70 seconds apart bill 186 seconds, not 6.
+The estimate is still a model: it assumes a dedicated warehouse, suspended when the run
+starts, and Snowflake may suspend later than AUTO_SUSPEND. Each phase is costed as if it
+started cold; `snowflake_estimate` in the results covers the whole run, where consecutive
+phases share periods. The bill is in `SNOWFLAKE.ACCOUNT_USAGE.WAREHOUSE_METERING_HISTORY`,
+up to three hours later:
+
+```sql
+select sum(credits_used_compute), sum(credits_used_cloud_services)
+from snowflake.account_usage.warehouse_metering_history
+where warehouse_name = 'BRAND_PULSE_WH' and start_time >= '<run start>';
+```
 
 ## DuckDB results
 
@@ -83,12 +112,53 @@ What the numbers show, and only that:
   SQL is 21% of full-refresh wall time at 5,925 rows and 75% at 380,000; the rest is dbt's
   fixed cost.
 - `seed` is flat at about 1.7-1.8 s: it is almost entirely dbt start-up.
-- The incremental run costs 84-93% of a full refresh at every size. Only `fct_brand_daily`
-  is incremental (3-day lookback); `fct_share_of_attention` and `fct_buzz_events` are tables
-  rebuilt in full on every run. Per-model timings were not recorded.
+- The incremental run cost 84-93% of a full refresh at every size; see the next section for
+  why and what changed.
 - Reconciliation grows fastest (28x wall, 52x CPU): it compares every row of every column
-  with one join per column. This is the first component to change for large tables; see
-  [reconciliation.md](reconciliation.md#limits).
+  with one join per column. Hierarchical mode, added since, is measured in
+  [reconciliation.md](reconciliation.md#accuracy-scale-and-cost).
+
+## Incremental marts: before and after
+
+Same machine, same generator, 730 days, three independent `pulse bench` runs per scale and
+version (`bench/results/incremental-before-after.*`). Each phase runs once per run, so wall
+times are single samples; dbt execution seconds per model are the steadier measure.
+Median (range):
+
+| | 500 before | 500 after | 1500 before | 1500 after |
+|---|---|---|---|---|
+| full refresh, wall | 2.275 (2.118-2.293) | 2.702 (2.345-3.192) | 5.938 (5.748-6.081) | 5.509 (5.463-6.425) |
+| incremental, wall | 2.108 (1.767-2.143) | 2.168 (0.979-3.346) | 5.148 (4.570-6.177) | 1.531 (1.470-1.578) |
+| incremental, fct_brand_daily | 0.956 (0.818-0.984) | 0.165 (0.139-0.169) | 3.543 (2.993-4.321) | 0.429 (0.420-0.431) |
+| incremental, fct_share_of_attention | 0.221 (0.201-0.226) | 0.036 (0.036-0.037) | 0.576 (0.565-0.696) | 0.058 (0.056-0.091) |
+| incremental, fct_buzz_events | 0.087 (0.080-0.089) | 0.069 (0.068-0.071) | 0.245 (0.220-0.358) | 0.123 (0.120-0.154) |
+| tests, wall | 3.308 (3.206-3.338) | 4.740 (4.701-5.927) | 9.089 (7.968-9.511) | 13.018 (12.105-13.830) |
+| tests, assert_history_matches_the_lake | - | 3.163 (3.111-3.233) | - | 10.636 (9.722-11.200) |
+
+- The cost was not the two table marts. With per-model timings, `fct_brand_daily` was 70-76%
+  of an incremental run's dbt execution time: its `view_date >= (select max(...) - 3 from this)` filter is
+  evaluated after DuckDB has opened every lake file, because a bound computed in a subquery
+  cannot prune hive folders. Measured on a 500 x 24-month lake: 0.56 s with no filter or a
+  subquery bound, 0.09 s with a literal bound on the month folder.
+- After: `fct_brand_daily` reads only the window's folders (8x faster at 1,500 brands),
+  `fct_share_of_attention` rewrites only the lookback window, from 13 extra days of input (10x),
+  and at 1,500 brands
+  the incremental run is 28% of a full refresh instead of 87%. At 500 brands one of three
+  runs was slow (3.3 s) with unchanged model times; an earlier batch of the same model code
+  measured 1.006-1.024 s, 41% of a full refresh.
+- `fct_buzz_events` stays a table. Its output is sparse, so the day-replacement that makes
+  the other marts exact would leave stale events behind, and it takes 0.07-0.12 s.
+- Full refresh: unchanged at 1,500 brands. At 500 brands the after runs were 0.4 s slower, but
+  the only change on that path, reading the month folder as a column, costs nothing
+  measurable in isolation (0.771 against 0.778 s on 12,000 files): most likely machine noise.
+- The new `assert_history_matches_the_lake` reads the whole lake, so tests take 3.9 s longer at
+  1,500 brands, and a whole daily `dbt build` (models plus tests) is no faster than
+  before at that size. It detects the backfills and old corrections that incremental runs
+  cannot see, which nothing detected before. It is tagged `full_lake_scan`: a large deployment can
+  run `dbt build --exclude tag:full_lake_scan` daily and the full build weekly. The other tests are
+  dominated by the not-null and relationship tests on the staging view, each of which also
+  scans the lake; moving them to `fct_brand_daily` would be the next saving, at the price of
+  testing the source less directly.
 - Mart queries stay under 5 ms: the marts are one row per brand and day.
 
 ## BigQuery and Snowflake

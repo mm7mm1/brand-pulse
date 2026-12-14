@@ -165,8 +165,7 @@ casing, and a failure has to name the records, not only a count.
 an in-memory DuckDB: schema, counts, keys, nulls, aggregates, per-dimension sums and a full
 outer join on the key, with samples ordered by key.
 
-**Cost.** Memory and transfer grow with table size. Fine for these marts; a large fact table
-would need the aggregate checks pushed down into each warehouse.
+**Cost.** Memory and transfer grow with table size. Fine for these marts; past them, see 15.
 
 ## 14. Two Terraform roots
 
@@ -177,3 +176,65 @@ different reasons, and fail independently.
 
 **Cost.** Nothing links the two: the Snowflake names dbt needs are passed by environment
 variables (`terraform output environment`), not by Terraform references.
+
+## 15. Hierarchical reconciliation with a checksum defined by the project
+
+**Context.** Pulling whole tables (13) does not scale, and the warehouses' own hash
+functions (`hash`, `farm_fingerprint`, `hash()` in Snowflake) give different values for the
+same input, so a checksum computed with them cannot be compared across engines.
+
+**Decision.** Each warehouse computes per-partition profiles in SQL: counts, distinct and
+null keys, null counts, float statistics, and two sums of slices of the MD5 of a canonical
+row string that the project defines (nulls, decimals at a common scale, dates as day
+numbers, timestamps as UTC microseconds, strings as exact code points with their length).
+MD5 is the one function all three compute identically on the same bytes; a self-test hashes
+fixed edge-case rows on each engine before it is trusted, and an engine that fails falls
+back to the full comparison. Only mismatched partitions are pulled and compared row by row.
+Small tables, and `--exact`, keep the full comparison ([reconciliation.md](reconciliation.md)).
+
+**Cost.** A checksum match is evidence, not proof: sums of hash slices can collide, and
+floats are compared by statistics, not per row. Profiles cost one scan per table on each
+warehouse.
+
+## 16. Incremental by day for the dense marts, full rebuild for buzz events
+
+**Context.** Incremental runs took most of a full refresh. Per-model timings showed the
+cause was not the two table marts but `fct_brand_daily` reading every lake file: DuckDB
+cannot prune folders with a bound computed in a subquery.
+
+**Decision.** `fct_brand_daily` adds a literal month bound, read from the table at run
+time, so DuckDB opens only the window's folders. `fct_share_of_attention` becomes incremental
+by day: it rewrites the lookback window and reads 13 days before it, the furthest back its
+window functions look. `fct_buzz_events` stays a table: it is sparse (only days with an
+event), so replacing the days present in new data would leave a stale event on a day that
+no longer has one; it takes 0.07-0.12 s a run. Two tests fail the build when history
+the incremental runs cannot see has changed (a backfill, an old correction, a registry
+edit), until a `--full-refresh`.
+
+**Cost.** A Jinja `run_query` before the model compiles; the lookback window still bounds
+which corrections a daily run applies.
+
+## 17. A temporary stage per Snowflake load
+
+**Context.** One permanent stage shared by every load let overlapping runs delete or copy
+each other's files, and files left by a crashed run stayed behind.
+
+**Decision.** Each load creates a temporary stage named after its run, verifies every PUT
+and the stage listing before the transaction, and drops the stage afterwards; Snowflake
+drops it with the session anyway.
+
+**Cost.** Concurrent loads still replace the same table; the last commit wins, and each
+has checked its own load.
+
+## 18. Snowflake cost from billed periods, and no measured comparison yet
+
+**Context.** Summing query execution time ignored the 60-second minimum per resume and the
+idle time before auto-suspend, which dominate a run of short queries.
+
+**Decision.** `pulse.cost` rebuilds the warehouse's running periods from query start and end
+times and the AUTO_SUSPEND setting, bills each at least 60 s, and reports cloud services
+separately. Cost figures are labelled as estimates; none is compared across warehouses
+until a real run's metering history exists.
+
+**Cost.** Still a model: it assumes a dedicated warehouse, suspended at the start.
+

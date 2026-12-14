@@ -137,6 +137,8 @@ def run_bench_reconcile(brands: int, days: int, end: date, repeats: int, out: Pa
                         "exit_codes": sorted({s[2] for s in samples}),
                         "ok": report["ok"],
                         "rows_fetched": sum(t["rows_fetched"] for t in report["tables"]),
+                        # From the last repeat: where the time goes, table by table
+                        "table_seconds": {t["table"]: t["seconds"] for t in report["tables"]},
                         "failing_checks": [
                             f"{t['table']}.{c['name']}"
                             for t in report["tables"]
@@ -198,6 +200,22 @@ def to_markdown(r: dict[str, Any]) -> str:
             f"{statistics.median(run['peak_rss_mb']):.0f} | {run['rows_fetched']} | "
             f"{'pass' if run['ok'] else 'fail'} | {len(run['found_keys'])} |"
         )
+    tables = list(r["runs"][0].get("table_seconds", {}))
+    if tables:
+        lines += [
+            "",
+            "Seconds per table (last repeat): " + ", ".join(tables) + ".",
+            "",
+            "| case | mode | " + " | ".join(t.split(".")[-1] for t in tables) + " |",
+            "|---|---|" + "---|" * len(tables),
+        ]
+        for run in r["runs"]:
+            secs = run.get("table_seconds", {})
+            lines.append(
+                f"| {run['case']} | {run['mode']} | "
+                + " | ".join(f"{secs.get(t, 0):.3f}" for t in tables)
+                + " |"
+            )
     lines += [
         "",
         "Hierarchical matches full (verdict and rows named): "

@@ -16,10 +16,15 @@ and on which days did a brand jump far above its own baseline.
 
 | | DuckDB | BigQuery | Snowflake |
 |---|---|---|---|
-| dbt build and tests | every CI run, on a synthetic lake | the previous version ran daily until the project lost billing (Dec 2026); this branch is compiled only | not run against an account |
-| Compiled and parsed in CI | yes | yes, offline | yes, offline |
-| Reconciled against DuckDB | - | harness ready, not executed | harness ready, not executed |
-| Benchmarked | measured, [docs/benchmarks.md](docs/benchmarks.md) | harness ready, not executed | harness ready, not executed |
+| Executed: dbt build and tests | every CI run, on a synthetic lake | the previous version ran daily until the project lost billing (Dec 2026); this branch: no | no |
+| Executed: integration scenario | every CI run (`pulse integration --warehouse duckdb`) | ready, not run ([docs/integration.md](docs/integration.md)) | ready, not run |
+| Offline only: compiled and parsed | yes | every CI run, no connection | every CI run, no connection |
+| Offline only: reconciliation SQL | executed | parsed with sqlglot | parsed with sqlglot |
+| Offline only: Snowflake loader | - | - | against a simulated account |
+| Benchmarked | measured, [docs/benchmarks.md](docs/benchmarks.md) | not run | not run |
+
+"Offline" means the SQL is generated and checked for syntax without a warehouse; it says
+nothing about types, rounding or permissions on that engine.
 
 The hosted dashboard is offline since the GCP project lost its billing account. It runs
 locally on the daily snapshot that `refresh.yml` publishes to the `snapshot` branch:
@@ -96,14 +101,17 @@ make tf-check           # terraform fmt/validate on both roots, checkov
 |---|---|---|
 | Ingestion | retries, Retry-After, rate limiting, idempotent reruns, skip-not-clear, renamed titles, zero days | `tests/test_ingest.py`, `tests/test_wiki.py` |
 | dbt | primary keys, not-null, no missing days, brands current, shares sum to 1, value ranges, two unit tests, source freshness | `transform/` |
-| Scenarios | incremental vs full refresh, late and corrected data, duplicates, gaps, nulls, added columns, repeated ingestion, empty batches | `tests/test_scenarios.py` |
+| Scenarios | incremental vs full refresh, late and corrected data, history and registry guards, duplicates, gaps, nulls, added columns, repeated ingestion, empty batches | `tests/test_scenarios.py` |
 | Portability | every model and test compiled for three targets and parsed in that dialect | `tests/test_sql_portability.py` |
-| Snowflake loader | statement order, verification, rollback, schema contract (against a fake connection) | `tests/test_snowflake_load.py` |
-| Reconciliation | the comparator on hand-made tables in each engine's types | `tests/test_reconcile.py` |
+| Snowflake loader | statement order, temporary stage per run, overlapping runs, interrupted uploads, COPY failures, rollback, schema drift, reruns (against a simulated account) | `tests/test_snowflake_load.py` |
+| Reconciliation | full and hierarchical modes, canonical checksum, self-test, edge cases, seeded random corruptions | `tests/test_reconcile.py`, `tests/test_profile.py` |
+| Cost model | resume minimum, idle tail, cloud services | `tests/test_cost.py` |
+| Integration | load, full refresh, correction, repeat, controlled failure, recovery, cleanup | `pulse integration`, CI |
 | Infrastructure | fmt, validate, tflint, checkov on both roots | CI `terraform`, `checkov` jobs |
 
 CI (`ci.yml`) needs no secrets. Live warehouse runs are `integration.yml`, started by hand
-per warehouse, with secrets in a protected environment.
+per warehouse, with secrets in a protected environment; the checklist before the first one
+is in [docs/integration.md](docs/integration.md).
 
 ## Warehouses
 
@@ -126,10 +134,12 @@ make reconcile RIGHT=snowflake                     # or RIGHT=bigquery:<project>
 pulse reconcile duckdb:data/a.duckdb duckdb:data/b.duckdb
 ```
 
-Normalises both sides to one type system, then checks schema, row counts, key uniqueness,
-null distribution, aggregates, per-dimension sums and row-level values with tolerances for
-doubles. A failure names the records: the `values` check reports `differ: views (1)` and
-lists the row as column, key, left value and right value.
+Small tables are pulled and compared whole. Large ones are compared hierarchically: each
+warehouse computes per-partition profiles and a checksum over a canonical row text the
+project defines (warehouse hash functions disagree), and only mismatched partitions are
+pulled and compared row by row. `--exact` forces the full comparison without tolerances.
+A failure names the records: the `values` check reports `differ: views (1)` and lists the
+row as column, key, left value and right value.
 [docs/reconciliation.md](docs/reconciliation.md).
 
 ## Benchmarks
@@ -154,19 +164,21 @@ Each with its context and cost in [docs/decisions.md](docs/decisions.md). The ma
 - A failed brand is skipped, never cleared; only a run where every brand fails is an error.
 - One set of models for three warehouses; engine differences are configs and two macros.
 - Incremental runs replace whole days on every engine, so they equal a full rebuild inside
-  the lookback window (tested).
-- Snowflake gets a copy of the lake, reloaded in one verified transaction.
-- Reconciliation pulls and compares locally, so one implementation serves all engines.
+  the lookback window (tested); buzz events stay a full rebuild because they are sparse.
+- Snowflake gets a copy of the lake through a temporary stage per run, reloaded in one
+  verified transaction.
+- Reconciliation compares profiles in SQL and pulls only what differs.
 
 ## Known limitations
 
 - Snowflake has never run against a real account, and BigQuery has not run since the
   project lost billing: compile, parse and unit tests are the evidence for both. Type and
   rounding behaviour on those engines is unverified until `integration.yml` runs.
-- A correction older than the 3-day lookback needs `dbt build --full-refresh`; reconciliation
-  against a full rebuild finds it, nothing does so automatically.
+- A correction older than the 3-day lookback needs `dbt build --full-refresh`; the build
+  fails on `assert_history_matches_the_lake` until it is done.
 - The Snowflake loader reloads the whole lake each time and reads a local lake only.
-- Reconciliation pulls whole tables: fine for these marts, not for a large fact table.
+- The hierarchical checksum can in principle collide, and floats are compared by
+  statistics; `--exact` is the full comparison.
 - `gcloud builds submit` runs as the default compute service account (three roles); a
   dedicated build service account would remove that grant.
 - Buzz events use mean and standard deviation: one past spike widens the baseline for the
@@ -187,7 +199,8 @@ nothing; the controls exist so that a mistake stays cheap.
 - **GCS and Artifact Registry:** noncurrent lake versions expire after 30 days; images older
   than 30 days are deleted, the 10 newest kept.
 - **Benchmarks** on cloud warehouses are opt-in (`--allow-cloud`) and report estimated cost
-  from measured bytes or execution time, with the prices passed in.
+  from billed bytes or rebuilt warehouse running periods, with the prices passed in. No
+  cloud cost has been measured yet ([docs/benchmarks.md](docs/benchmarks.md#cost-model)).
 
 ## Repository layout
 

@@ -67,11 +67,37 @@ Nothing in CI or the tests needs a Snowflake account. To run it live:
    make reconcile RIGHT=snowflake
    ```
 
-`pulse load-snowflake` removes the stage folder, PUTs every slice, then in one transaction
-deletes `BRONZE.PAGEVIEWS`, runs `COPY INTO ... MATCH_BY_COLUMN_NAME = CASE_INSENSITIVE
-FORCE = TRUE`, and commits only if the copied rows, the row count and the sum of views
-equal the lake's. It prints a SHA-256 fingerprint of the lake files, so two warehouses can
-be shown to have loaded identical input.
+### How the loader keeps bronze consistent
+
+| Outside any transaction | Inside one transaction |
+|---|---|
+| validate the lake files and the table's columns | `BEGIN` |
+| `CREATE TEMPORARY STAGE bronze.load_<run>` | `DELETE FROM bronze.pageviews` |
+| `PUT` each month, check every result row is `UPLOADED` | `COPY INTO ... FORCE = TRUE ON_ERROR = ABORT_STATEMENT`, check every file `LOADED` |
+| `LIST` the stage, check every file and its size | rows and sum of views, overall and per month, equal the lake's |
+| `DROP STAGE` (also after a failure) | `COMMIT`, or `ROLLBACK` on any failure |
+
+Stage operations are not transactional, which is why they all happen before `BEGIN`: an
+interrupted or partial upload fails a PUT or the LIST check and leaves the table untouched.
+From `DELETE` to `COMMIT` everything rolls back together, so `BRONZE.PAGEVIEWS` holds the
+previous load or this one, never a mix. A process killed inside the transaction never
+commits it: Snowflake aborts the detached transaction (after four hours by default, at once
+with `SYSTEM$ABORT_TRANSACTION`), and until then its table lock makes the next load wait.
+
+The stage is temporary and named after the run: other sessions cannot see it, so
+overlapping runs never read or delete each other's files, and Snowflake drops it with the
+session even if the process dies before its own `DROP`. Overlapping runs still both replace
+the table; Snowflake serialises their `DELETE`s on the table lock, each verifies its own
+load before committing, and the last commit wins. Reruns are safe: the table is replaced,
+and `FORCE = TRUE` makes `COPY` ignore the load metadata that would otherwise skip files
+it has seen. The loader prints a SHA-256 fingerprint of the lake files, so two warehouses
+can be shown to have loaded identical input.
+
+`tests/test_snowflake_load.py` checks these paths against a simulated account (temporary
+stages per session, result rows, rollback, injected failures at each step); the real
+Snowflake behaviour is exercised only by `pulse integration` ([integration.md](integration.md)).
+An earlier version used a permanent stage `bronze.lake`; it is no longer used and can be
+dropped.
 
 ## BigQuery setup
 
