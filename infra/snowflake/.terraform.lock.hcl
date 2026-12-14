@@ -5,7 +5,9 @@ provider "registry.terraform.io/snowflakedb/snowflake" {
   version     = "2.25.0"
   constraints = "~> 2.25"
   hashes = [
+    "h1:THg7MKC2Fus2RHZq6Tbc0hiR8X9CRzK3+cJ4MGYEf/c=",
     "h1:flsinHMaOuFfylb6hQMlxCmfYl1VBBTPJmRyXjmyKvQ=",
+    "h1:isnQYCuGxH3yXCxpXo7NmeEiOsn4IRPQ7AHgODh8yB4=",
     "zh:1061272a06c37afef4dfb5c4bc1b43173175d573c497de4542e2c86288afb040",
     "zh:1883ac8eb7f7e1f8be2db56f1275431b99d9a3a471ef559ca753530ec9811ed3",
     "zh:4efa91975921f731b801e23d90163c94986f8db630fd14c71de213f8aa10c1f6",
