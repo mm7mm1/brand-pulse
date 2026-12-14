@@ -67,6 +67,7 @@ def main(argv: list[str] | None = None) -> None:
     bench.add_argument("--bq-usd-per-tib", type=float, default=6.25)
     bench.add_argument("--sf-usd-per-credit", type=float, default=3.0)
     bench.add_argument("--sf-warehouse-size", default="X-Small")
+    bench.add_argument("--sf-auto-suspend-seconds", type=int, default=60)
 
     brec = sub.add_parser("bench-reconcile", help="full against hierarchical reconciliation")
     brec.add_argument("--brands", type=int, default=150)
@@ -191,7 +192,12 @@ def bench_cmd(args: argparse.Namespace) -> None:
         repeats=args.repeats,
         out_dir=args.out,
         allow_cloud=args.allow_cloud,
-        prices=Prices(args.bq_usd_per_tib, args.sf_usd_per_credit, args.sf_warehouse_size),
+        prices=Prices(
+            args.bq_usd_per_tib,
+            args.sf_usd_per_credit,
+            args.sf_warehouse_size,
+            args.sf_auto_suspend_seconds,
+        ),
         keep_workdir=args.keep_workdir,
     )
     sys.stdout.write(to_markdown(result))

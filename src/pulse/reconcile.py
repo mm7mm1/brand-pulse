@@ -563,7 +563,7 @@ def _plans(spec: TableSpec, ls: pa.Schema, rs: pa.Schema) -> tuple[Check, pf.Pla
     common = sorted(c for c in lf.keys() & rf.keys() if c not in mistyped)
     missing_key = [k for k in spec.key if k not in common]
     if missing_key or (spec.partition and spec.partition not in common):
-        absent = missing_key or [spec.partition]
+        absent = missing_key or [str(spec.partition)]
         return Check(
             "schema", False, f"key or partition column missing: {', '.join(map(str, absent))}"
         )
@@ -711,11 +711,10 @@ def _hierarchical(
     fetched += lt.num_rows + rt.num_rows
     detail = {c.name: c for c in compare(lt, rt, spec)}
     for name in ("missing_rows", "values"):
-        c = detail.get(name)
-        if c is not None:
-            checks.append(
-                Check(name, c.ok, f"{c.message} (in {len(drilled)} drilled partitions)", c.sample)
-            )
+        found = detail.get(name)
+        if found is not None:
+            message = f"{found.message} (in {len(drilled)} drilled partitions)"
+            checks.append(Check(name, found.ok, message, found.sample))
     return TableReport(spec.name, checks, "hierarchical", fetched, notes)
 
 

@@ -33,6 +33,7 @@ from typing import Any
 
 import pyarrow.parquet as pq
 
+from pulse import cost
 from pulse.config import REPO_ROOT
 from pulse.ingest import run as ingest
 from pulse.lake import Lake
@@ -41,8 +42,6 @@ from pulse.synthetic import SyntheticClient, synthetic_brands, write_registry
 from pulse.warehouses import DuckDBSession, QueryStats, Session, open_session
 
 CLOUD = ("bigquery", "snowflake")
-# Snowflake credits per hour by warehouse size (standard warehouses)
-CREDITS_PER_HOUR = {"X-Small": 1, "Small": 2, "Medium": 4, "Large": 8, "X-Large": 16}
 LOOKBACK_DAYS = 3
 
 
@@ -56,6 +55,7 @@ class Phase:
     warehouse_seconds: float | None = None  # execution time the warehouse reports
     estimated_usd: float | None = None
     notes: str = ""
+    nodes: dict[str, float] = field(default_factory=dict)  # dbt model -> execution seconds
 
     def summary(self) -> dict[str, Any]:
         w = self.wall_seconds
@@ -73,6 +73,7 @@ class Prices:
     bq_usd_per_tib: float = 6.25  # on-demand, US multi-region list price
     sf_usd_per_credit: float = 3.0  # depends on edition and region: pass your own
     sf_warehouse_size: str = "X-Small"
+    sf_auto_suspend_seconds: int = 60  # infra/snowflake sets 60
 
 
 def representative_queries(session: Session, end: date) -> dict[str, str]:
@@ -125,6 +126,8 @@ class Bench:
         self.duckdb_path = workdir / "warehouse.duckdb"
         self.phases: list[Phase] = []
         self.rows = 0
+        self.sf_intervals: list[tuple[float, float]] = []
+        self.sf_cloud_services = 0.0
 
     # -- setup -------------------------------------------------------------------------
 
@@ -214,6 +217,11 @@ class Bench:
     def attribute_dbt_cost(self, phase: Phase, results: list[Any]) -> None:
         responses = [r.adapter_response or {} for r in results]
         phase.warehouse_seconds = sum(r.execution_time or 0 for r in results)
+        phase.nodes = {
+            r.node.name: round(r.execution_time or 0, 3)
+            for r in results
+            if getattr(r.node, "resource_type", None) in ("model", "seed")
+        }
         if self.kind == "bigquery":
             phase.bytes_scanned = sum(int(r.get("bytes_processed") or 0) for r in responses)
             phase.bytes_billed = sum(int(r.get("bytes_billed") or 0) for r in responses)
@@ -223,30 +231,40 @@ class Bench:
             self.snowflake_history(phase, ids)
 
     def bigquery_usd(self, bytes_billed: int | None) -> float | None:
-        if bytes_billed is None:
-            return None
-        return bytes_billed / 2**40 * self.prices.bq_usd_per_tib
+        return cost.bigquery_usd(bytes_billed, self.prices.bq_usd_per_tib)
 
     def snowflake_history(self, phase: Phase, query_ids: list[str]) -> None:
-        """Bytes and execution time as Snowflake recorded them, for the given queries."""
+        """Queries as Snowflake recorded them; billed time rebuilt by pulse.cost."""
         if not query_ids:
             return
         session = open_session("snowflake")
         quoted = ", ".join(f"'{q}'" for q in query_ids)
         table, _ = session.query(
-            "select sum(bytes_scanned) as bytes_scanned, sum(execution_time) / 1000 as seconds "
+            "select date_part(epoch_millisecond, start_time) / 1000 as started, "
+            "date_part(epoch_millisecond, end_time) / 1000 as ended, bytes_scanned, "
+            "credits_used_cloud_services as cloud_services, warehouse_size "
             "from table(information_schema.query_history_by_session(result_limit => 10000)) "
             f"where query_id in ({quoted})"
         )
         session.close()
-        row = {k.lower(): v[0] for k, v in table.to_pydict().items()}
-        phase.bytes_scanned = int(row["bytes_scanned"] or 0)
-        phase.warehouse_seconds = float(row["seconds"] or 0)
-        credits = phase.warehouse_seconds / 3600 * CREDITS_PER_HOUR[self.prices.sf_warehouse_size]
-        phase.estimated_usd = credits * self.prices.sf_usd_per_credit
+        rows = [{k.lower(): v for k, v in r.items()} for r in table.to_pylist()]
+        # Only queries that ran on the warehouse resume it; metadata answers do not
+        intervals = [(float(r["started"]), float(r["ended"])) for r in rows if r["warehouse_size"]]
+        self.sf_intervals += intervals
+        self.sf_cloud_services += sum(float(r["cloud_services"] or 0) for r in rows)
+        estimate = cost.snowflake_estimate(
+            intervals,
+            self.prices.sf_warehouse_size,
+            self.prices.sf_usd_per_credit,
+            self.prices.sf_auto_suspend_seconds,
+            cloud_services_credits=sum(float(r["cloud_services"] or 0) for r in rows),
+        )
+        phase.bytes_scanned = sum(int(r["bytes_scanned"] or 0) for r in rows)
+        phase.warehouse_seconds = estimate.execution_seconds
+        phase.estimated_usd = estimate.estimated_usd
         phase.notes = (
-            "credits attributed by execution time; excludes the 60 s minimum per resume "
-            "and idle time before auto-suspend"
+            f"billed {estimate.billed_seconds:.0f} s over {estimate.resumes} resume(s) if the "
+            "warehouse was suspended when the phase began; the run total is in snowflake_estimate"
         )
 
     def queries(self) -> None:
@@ -328,6 +346,17 @@ class Bench:
             if platform.system() == "Darwin"
             else resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 2**10,
             "phases": [p.summary() for p in self.phases],
+            "snowflake_estimate": (
+                cost.snowflake_estimate(
+                    self.sf_intervals,
+                    self.prices.sf_warehouse_size,
+                    self.prices.sf_usd_per_credit,
+                    self.prices.sf_auto_suspend_seconds,
+                    cloud_services_credits=self.sf_cloud_services,
+                ).as_dict()
+                if self.kind == "snowflake"
+                else None
+            ),
         }
 
 
