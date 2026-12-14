@@ -13,3 +13,12 @@ output "workflow" {
 output "dashboard_url" {
   value = google_cloud_run_v2_service.dashboard.uri
 }
+
+output "service_accounts" {
+  value = {
+    ingest       = google_service_account.ingest.email
+    dbt          = google_service_account.pipeline.email
+    orchestrator = google_service_account.orchestrator.email
+    dashboard    = google_service_account.dashboard.email
+  }
+}

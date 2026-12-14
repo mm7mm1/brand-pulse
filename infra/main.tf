@@ -2,6 +2,7 @@ locals {
   services = [
     "artifactregistry.googleapis.com",
     "bigquery.googleapis.com",
+    "billingbudgets.googleapis.com",
     "cloudbuild.googleapis.com",
     "cloudresourcemanager.googleapis.com",
     "cloudscheduler.googleapis.com",
@@ -30,6 +31,9 @@ resource "google_storage_bucket" "lake" {
   location                    = var.bq_location
   uniform_bucket_level_access = true
   public_access_prevention    = "enforced"
+  # `terraform destroy` fails while the lake holds objects: deleting the raw layer must be
+  # a deliberate `gcloud storage rm`, not a side effect of tearing the stack down
+  force_destroy = false
 
   # A slice is overwritten on every run; versions let a bad load be rolled back per file
   versioning {
@@ -50,15 +54,20 @@ resource "google_storage_bucket" "lake" {
 # --- Warehouse -------------------------------------------------------------------------
 
 resource "google_bigquery_dataset" "layer" {
-  for_each   = toset(local.layers)
-  dataset_id = each.value
-  location   = var.bq_location
-  depends_on = [google_project_service.apis]
+  for_each    = toset(local.layers)
+  dataset_id  = each.value
+  location    = var.bq_location
+  description = "brand-pulse ${each.value} layer"
+  # Destroy fails while a dataset still has tables (dbt creates them, not Terraform)
+  delete_contents_on_destroy = false
+  depends_on                 = [google_project_service.apis]
 }
 
 # Bronze is read in place: no load job, no second copy of the raw data. The schema is
 # explicit (the lake's PAGEVIEWS_SCHEMA) rather than autodetected, so the table can be
-# created before the first file lands and a drifting file fails the read loudly.
+# created before the first file lands. Parquet columns are matched by name: a column added
+# to the files is ignored, a missing or retyped one fails the read. No hive partitioning is
+# declared - every query reads the whole lake, a few MB, billed as bytes read from GCS.
 resource "google_bigquery_table" "pageviews" {
   dataset_id          = google_bigquery_dataset.layer["bronze"].dataset_id
   table_id            = "pageviews"
@@ -105,6 +114,16 @@ resource "google_artifact_registry_repository" "pulse" {
   repository_id = "brand-pulse"
   format        = "DOCKER"
 
+  # A KEEP policy only protects images from DELETE policies; without one nothing is ever
+  # removed and every build is stored (and billed) forever
+  cleanup_policy_dry_run = false
+  cleanup_policies {
+    id     = "delete-after-30-days"
+    action = "DELETE"
+    condition {
+      older_than = "2592000s"
+    }
+  }
   cleanup_policies {
     id     = "keep-recent"
     action = "KEEP"
@@ -115,9 +134,15 @@ resource "google_artifact_registry_repository" "pulse" {
   depends_on = [google_project_service.apis]
 }
 
+resource "google_service_account" "ingest" {
+  account_id   = "pulse-ingest"
+  display_name = "brand-pulse ingest job: writes the lake"
+  depends_on   = [google_project_service.apis]
+}
+
 resource "google_service_account" "pipeline" {
   account_id   = "pulse-pipeline"
-  display_name = "brand-pulse jobs: ingest and dbt"
+  display_name = "brand-pulse dbt job: reads bronze, builds silver and gold"
   depends_on   = [google_project_service.apis]
 }
 
@@ -127,17 +152,31 @@ resource "google_service_account" "orchestrator" {
   depends_on   = [google_project_service.apis]
 }
 
-# Least privilege: the jobs write the lake bucket and the layer datasets, nothing else
+# Least privilege, one identity per job. Ingest only writes lake objects (objectUser:
+# create, overwrite, delete - no IAM, no BigQuery). dbt only reads the lake, reads bronze
+# and writes the layers it builds.
+resource "google_storage_bucket_iam_member" "ingest_lake" {
+  bucket = google_storage_bucket.lake.name
+  role   = "roles/storage.objectUser"
+  member = "serviceAccount:${google_service_account.ingest.email}"
+}
+
 resource "google_storage_bucket_iam_member" "pipeline_lake" {
   bucket = google_storage_bucket.lake.name
-  role   = "roles/storage.objectAdmin"
+  role   = "roles/storage.objectViewer" # the external table reads the files as the caller
   member = "serviceAccount:${google_service_account.pipeline.email}"
 }
 
 resource "google_bigquery_dataset_iam_member" "pipeline_layers" {
-  for_each   = google_bigquery_dataset.layer
-  dataset_id = each.value.dataset_id
+  for_each   = toset(["silver", "gold", "config"])
+  dataset_id = google_bigquery_dataset.layer[each.value].dataset_id
   role       = "roles/bigquery.dataEditor"
+  member     = "serviceAccount:${google_service_account.pipeline.email}"
+}
+
+resource "google_bigquery_dataset_iam_member" "pipeline_bronze" {
+  dataset_id = google_bigquery_dataset.layer["bronze"].dataset_id
+  role       = "roles/bigquery.dataViewer"
   member     = "serviceAccount:${google_service_account.pipeline.email}"
 }
 
@@ -156,7 +195,7 @@ resource "google_cloud_run_v2_job" "ingest" {
 
   template {
     template {
-      service_account = google_service_account.pipeline.email
+      service_account = google_service_account.ingest.email
       timeout         = "1800s"
       max_retries     = 0 # a rerun is the retry schedule's job, not a blind restart
 
@@ -196,7 +235,7 @@ resource "google_cloud_run_v2_job" "transform" {
         args    = ["dbt build && dbt source freshness"]
         env {
           name  = "DBT_TARGET"
-          value = "prod"
+          value = "bigquery"
         }
         env {
           name  = "GCP_PROJECT"
@@ -367,4 +406,39 @@ resource "google_monitoring_alert_policy" "pipeline_errors" {
   }
 
   notification_channels = google_monitoring_notification_channel.email[*].id
+}
+
+# --- Budget ----------------------------------------------------------------------------
+
+# Optional: a monthly budget on this project with alerts at 50%, 90% and 100%. A budget
+# alerts, it does not stop spending. Needs roles/billing.costsManager on the billing account,
+# so it is created only when billing_account_id is set.
+resource "google_billing_budget" "project" {
+  count           = var.billing_account_id == "" ? 0 : 1
+  billing_account = var.billing_account_id
+  display_name    = "brand-pulse ${var.project_id}"
+
+  budget_filter {
+    projects = ["projects/${data.google_project.this.number}"]
+  }
+
+  amount {
+    specified_amount {
+      currency_code = "USD"
+      units         = tostring(var.monthly_budget_usd)
+    }
+  }
+
+  dynamic "threshold_rules" {
+    for_each = [0.5, 0.9, 1.0]
+    content {
+      threshold_percent = threshold_rules.value
+    }
+  }
+
+  all_updates_rule {
+    monitoring_notification_channels = google_monitoring_notification_channel.email[*].id
+    disable_default_iam_recipients   = false
+  }
+  depends_on = [google_project_service.apis]
 }
