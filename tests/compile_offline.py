@@ -23,6 +23,12 @@ ADAPTER_CLASSES = {
     "bigquery": "dbt.adapters.bigquery.impl.BigQueryAdapter",
     "snowflake": "dbt.adapters.snowflake.impl.SnowflakeAdapter",
 }
+# dbt-bigquery opens the 'master' connection eagerly and builds a client, which needs
+# Application Default Credentials. A stub client lets compile proceed; any query that
+# would reach the warehouse raises on it, so nothing can pass by talking to BigQuery.
+CLIENT_FACTORIES = {
+    "bigquery": "dbt.adapters.bigquery.connections.create_bigquery_client",
+}
 
 
 # Plain functions, not mocks: dbt's Jinja sandbox refuses to call a MagicMock
@@ -36,6 +42,18 @@ def _existing_table(self, database, schema, identifier, *args, **kwargs):
     )
 
 
+class _OfflineClient:
+    def close(self) -> None:
+        pass
+
+    def __getattr__(self, name: str):
+        raise RuntimeError(f"offline compile tried to use the BigQuery client: {name}")
+
+
+def _no_client(credentials):
+    return _OfflineClient()
+
+
 def compile_offline(target: str, target_path: Path, incremental: bool = False) -> None:
     from dbt.cli.main import dbtRunner
 
@@ -47,6 +65,8 @@ def compile_offline(target: str, target_path: Path, incremental: bool = False) -
         )
         if target in ADAPTER_CLASSES:
             stack.enter_context(mock.patch(f"{ADAPTER_CLASSES[target]}.get_relation", new=lookup))
+        if target in CLIENT_FACTORIES:
+            stack.enter_context(mock.patch(CLIENT_FACTORIES[target], new=_no_client))
         result = dbtRunner().invoke(
             [
                 "compile",
