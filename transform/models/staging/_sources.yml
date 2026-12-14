@@ -3,10 +3,12 @@ version: 2
 sources:
   - name: bronze
     description: >
-      Raw layer: parquet files written by `pulse ingest`, one per brand-month. Read in
-      place - DuckDB globs the lake, BigQuery reads it as an external table over GCS.
+      Raw layer: the parquet files written by `pulse ingest`, one per brand-month. DuckDB
+      globs the lake in place, BigQuery reads it as an external table over GCS, and
+      Snowflake gets a copy loaded by `pulse load-snowflake` (stage + COPY INTO).
     schema: bronze
     meta:
+      # Used by dbt-duckdb only; the other adapters read the bronze.pageviews table
       external_location: "{{ env_var('PULSE_LAKE_URI', '../data/lake') }}/{name}/*/*.parquet"
     loaded_at_field: _loaded_at
     freshness:
@@ -20,4 +22,6 @@ sources:
           - name: views
             description: Summed over the brand's current and former titles; 0 on quiet days.
           - name: _loaded_at
-            description: When the slice was fetched; a whole month shares one value.
+            description: >
+              When the slice was fetched, as an absolute instant (TIMESTAMPTZ in DuckDB,
+              TIMESTAMP in BigQuery, TIMESTAMP_TZ in Snowflake); a whole month shares one value.
