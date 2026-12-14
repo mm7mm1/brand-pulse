@@ -1,0 +1,99 @@
+name: integration
+
+# Live warehouse runs: billable, so manual only, and each warehouse's secrets live in a
+# protected GitHub environment of the same name. A run loads a synthetic lake, builds it on
+# the chosen warehouse and on DuckDB, and fails if the two disagree.
+on:
+  workflow_dispatch:
+    inputs:
+      warehouse:
+        description: Warehouse to build and reconcile against DuckDB
+        type: choice
+        options: [snowflake, bigquery]
+
+permissions:
+  contents: read
+  id-token: write # Workload Identity Federation for BigQuery: no key files
+
+concurrency:
+  group: integration-${{ inputs.warehouse }}
+
+jobs:
+  reconcile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: ${{ inputs.warehouse }}
+    env:
+      DBT_PROFILES_DIR: ${{ github.workspace }}/transform
+      PULSE_LAKE_URI: ${{ github.workspace }}/data/lake
+      # Snowflake: account, user and key are secrets; object names are variables
+      SNOWFLAKE_ACCOUNT: ${{ secrets.SNOWFLAKE_ACCOUNT }}
+      SNOWFLAKE_USER: ${{ secrets.SNOWFLAKE_USER }}
+      SNOWFLAKE_DATABASE: ${{ vars.SNOWFLAKE_DATABASE }}
+      SNOWFLAKE_WAREHOUSE: ${{ vars.SNOWFLAKE_WAREHOUSE }}
+      SNOWFLAKE_ROLE: ${{ vars.SNOWFLAKE_ROLE }}
+      SNOWFLAKE_LOADER_ROLE: ${{ vars.SNOWFLAKE_LOADER_ROLE }}
+      # BigQuery: a dedicated project whose external table reads the CI lake bucket
+      GCP_PROJECT: ${{ vars.GCP_PROJECT }}
+      GCS_LAKE_URI: ${{ vars.GCS_LAKE_URI }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: pip install -e ".[transform,${{ inputs.warehouse }},dev]"
+
+      - name: Synthetic lake and the DuckDB reference build
+        run: |
+          python tests/make_sample_lake.py data/lake
+          (cd transform && dbt build)
+
+      - name: Snowflake key
+        if: inputs.warehouse == 'snowflake'
+        env:
+          KEY: ${{ secrets.SNOWFLAKE_PRIVATE_KEY }}
+        run: |
+          umask 077
+          printf '%s\n' "$KEY" > "$RUNNER_TEMP/snowflake_key.p8"
+          echo "SNOWFLAKE_PRIVATE_KEY_PATH=$RUNNER_TEMP/snowflake_key.p8" >> "$GITHUB_ENV"
+
+      - name: Snowflake load and build
+        if: inputs.warehouse == 'snowflake'
+        env:
+          SNOWFLAKE_PRIVATE_KEY_PASSPHRASE: ${{ secrets.SNOWFLAKE_PRIVATE_KEY_PASSPHRASE }}
+        run: |
+          pulse load-snowflake --lake data/lake
+          (cd transform && dbt build --target snowflake && dbt source freshness --target snowflake)
+
+      - uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed # v2.1.13
+        if: inputs.warehouse == 'bigquery'
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_SERVICE_ACCOUNT }}
+
+      - name: BigQuery lake upload and build
+        if: inputs.warehouse == 'bigquery'
+        run: |
+          python tests/mirror_lake.py data/lake "$GCS_LAKE_URI"
+          (cd transform && dbt build --target bigquery && dbt source freshness --target bigquery)
+
+      - name: Reconcile against DuckDB
+        env:
+          SNOWFLAKE_PRIVATE_KEY_PASSPHRASE: ${{ secrets.SNOWFLAKE_PRIVATE_KEY_PASSPHRASE }}
+        run: |
+          right=${{ inputs.warehouse }}
+          [ "$right" = bigquery ] && right="bigquery:$GCP_PROJECT"
+          pulse reconcile duckdb:data/warehouse.duckdb "$right" \
+            --report reconciliation.md --json reconciliation.json
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: reconciliation-${{ inputs.warehouse }}
+          path: reconciliation.*
+          if-no-files-found: ignore
+
+      - name: Remove the key
+        if: always() && inputs.warehouse == 'snowflake'
+        run: rm -f "$RUNNER_TEMP/snowflake_key.p8"
