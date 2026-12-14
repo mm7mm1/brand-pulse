@@ -1,10 +1,19 @@
-"""`pulse ingest [--start YYYY-MM-DD --end YYYY-MM-DD]` - daily run or backfill."""
+"""`pulse` command line: ingestion, registry check, Snowflake load, reconciliation, benchmark.
+
+pulse ingest [--start YYYY-MM-DD --end YYYY-MM-DD]     daily run or backfill
+pulse check-registry                                   titles still canonical
+pulse load-snowflake [--lake data/lake]                lake -> Snowflake bronze
+pulse reconcile LEFT RIGHT [--table ...]               two builds agree, or where not
+pulse bench --warehouse duckdb [--brands --days ...]   measured benchmark run
+"""
 
 from __future__ import annotations
 
 import argparse
 import os
+import sys
 from datetime import UTC, date, datetime
+from pathlib import Path
 
 from pulse import config
 from pulse.ingest import default_window, run
@@ -16,6 +25,7 @@ from pulse.wiki import RateLimiter, WikiClient, find_redirects
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="pulse")
     sub = parser.add_subparsers(dest="command", required=True)
+
     ingest = sub.add_parser("ingest", help="refetch the lookback window, or a backfill range")
     ingest.add_argument("--start", type=date.fromisoformat)
     ingest.add_argument("--end", type=date.fromisoformat)
@@ -23,16 +33,51 @@ def main(argv: list[str] | None = None) -> None:
     ingest.add_argument(
         "--strict", action="store_true", help="exit non-zero if any brand was skipped"
     )
+
     sub.add_parser("check-registry", help="fail if a registry title is a Wikipedia redirect")
+
+    load = sub.add_parser("load-snowflake", help="load the local lake into Snowflake bronze")
+    load.add_argument("--lake", default=config.LAKE_URI)
+
+    rec = sub.add_parser("reconcile", help="compare two builds of the same lake")
+    rec.add_argument("left")
+    rec.add_argument("right")
+    rec.add_argument("--table", action="append", help="schema.table or table (repeatable)")
+    rec.add_argument("--report", type=Path, help="write the markdown report here")
+    rec.add_argument("--json", type=Path, help="write the JSON report here")
+
+    bench = sub.add_parser("bench", help="measured benchmark on a synthetic dataset")
+    bench.add_argument("--warehouse", default="duckdb", help="duckdb, bigquery, snowflake")
+    bench.add_argument("--brands", type=int, default=15)
+    bench.add_argument("--days", type=int, default=365)
+    bench.add_argument("--end", type=date.fromisoformat, default=date(2026, 11, 30))
+    bench.add_argument("--repeats", type=int, default=5)
+    bench.add_argument("--out", type=Path, default=config.REPO_ROOT / "bench" / "results")
+    bench.add_argument("--allow-cloud", action="store_true", help="permit billable warehouses")
+    bench.add_argument("--keep-workdir", action="store_true")
+    bench.add_argument("--bq-usd-per-tib", type=float, default=6.25)
+    bench.add_argument("--sf-usd-per-credit", type=float, default=3.0)
+    bench.add_argument("--sf-warehouse-size", default="X-Small")
+
     args = parser.parse_args(argv)
 
     # Cloud Run sets CLOUD_RUN_JOB; locally the logs stay human-readable
     setup_logging(json_format="CLOUD_RUN_JOB" in os.environ)
-    brands = config.load_brands()
-    if args.command == "check-registry":
-        check_registry(brands)
-        return
 
+    if args.command == "load-snowflake":
+        load_snowflake(args.lake)
+    elif args.command == "reconcile":
+        reconcile_cmd(args)
+    elif args.command == "bench":
+        bench_cmd(args)
+    elif args.command == "check-registry":
+        check_registry(config.load_brands())
+    else:
+        ingest_cmd(parser, args)
+
+
+def ingest_cmd(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
+    brands = config.load_brands()
     if args.brand:
         unknown = set(args.brand) - {b.brand_id for b in brands}
         if unknown:
@@ -47,6 +92,55 @@ def main(argv: list[str] | None = None) -> None:
         # A publishing run must not ship a year with a brand missing; the daily run
         # instead keeps going and lets the retry schedule fill the gap
         raise SystemExit(f"--strict: skipped {summary.describe_failures()}")
+
+
+def load_snowflake(lake: str) -> None:
+    from pulse import snowflake_load
+    from pulse.warehouses import snowflake_connection
+
+    con = snowflake_connection(role=os.environ.get("SNOWFLAKE_LOADER_ROLE", "BRAND_PULSE_LOADER"))
+    try:
+        snapshot = snowflake_load.load(con, lake)
+    finally:
+        con.close()
+    print(f"loaded {snapshot.rows} rows, lake fingerprint {snapshot.fingerprint}")
+
+
+def reconcile_cmd(args: argparse.Namespace) -> None:
+    from pulse.reconcile import reconcile, select_specs
+    from pulse.warehouses import open_session
+
+    left, right = open_session(args.left), open_session(args.right)
+    try:
+        report = reconcile(left, right, select_specs(args.table), args.left, args.right)
+    finally:
+        left.close()
+        right.close()
+    markdown = report.to_markdown()
+    if args.report:
+        args.report.write_text(markdown)
+    if args.json:
+        args.json.write_text(report.to_json())
+    sys.stdout.write(markdown)
+    if not report.ok:
+        raise SystemExit(f"reconciliation failed: {', '.join(report.failures())}")
+
+
+def bench_cmd(args: argparse.Namespace) -> None:
+    from pulse.bench import Prices, run_bench, to_markdown
+
+    result = run_bench(
+        warehouse=args.warehouse,
+        brands=args.brands,
+        days=args.days,
+        end=args.end,
+        repeats=args.repeats,
+        out_dir=args.out,
+        allow_cloud=args.allow_cloud,
+        prices=Prices(args.bq_usd_per_tib, args.sf_usd_per_credit, args.sf_warehouse_size),
+        keep_workdir=args.keep_workdir,
+    )
+    sys.stdout.write(to_markdown(result))
 
 
 def check_registry(brands: list[config.Brand]) -> None:
