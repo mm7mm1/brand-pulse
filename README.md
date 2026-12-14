@@ -94,7 +94,7 @@ the image, so the image is rebuilt).
   shares sum to 1 per category-day, referential integrity to the registry.
 - dbt unit test for the anomaly logic, source freshness on `_loaded_at`.
 - CI runs the whole dbt build on a synthetic lake written by the real ingestion code,
-  plus `terraform fmt` / `validate`.
+  plus `terraform fmt` / `validate`, ruff and mypy (`make lint` and `make typecheck` run them locally).
 
 **Operable in production.** JSON logs carry `severity`, so Cloud Logging and the alert
 policy see real ERRORs; one alert policy covers skipped brands, crashed jobs, failed

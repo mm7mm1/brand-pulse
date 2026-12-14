@@ -12,6 +12,7 @@ import json
 import os
 import sys
 from pathlib import Path
+from typing import Any
 
 import duckdb
 
@@ -27,6 +28,14 @@ TABLES = {
 }
 
 
+def _one_row(con: duckdb.DuckDBPyConnection, sql: str) -> tuple[Any, ...]:
+    # An aggregate always returns one row, so no row means the query itself is broken.
+    row = con.execute(sql).fetchone()
+    if row is None:
+        raise RuntimeError(f"no row from: {sql}")
+    return row
+
+
 def export(out_dir: Path) -> dict:
     out_dir.mkdir(parents=True, exist_ok=True)
     rows = {}
@@ -35,10 +44,10 @@ def export(out_dir: Path) -> dict:
         for table, name in TABLES.items():
             path = out_dir / f"{name}.parquet"
             con.execute(f"copy (select * from {table}) to '{path}' (format parquet)")
-            rows[name] = con.execute(f"select count(*) from {table}").fetchone()[0]
-        last_day, loaded_at = con.execute(
-            "select max(view_date), max(_loaded_at) from gold.fct_brand_daily"
-        ).fetchone()
+            rows[name] = _one_row(con, f"select count(*) from {table}")[0]
+        last_day, loaded_at = _one_row(
+            con, "select max(view_date), max(_loaded_at) from gold.fct_brand_daily"
+        )
     if not rows["fct_brand_daily"]:
         # Publishing an empty snapshot would blank the live dashboard; keep yesterday's
         raise SystemExit("gold.fct_brand_daily is empty - snapshot not exported")
