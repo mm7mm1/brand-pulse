@@ -30,7 +30,7 @@ class Lake:
 
     def slice_path(self, dataset: str, month: date, brand_id: str) -> str:
         # Hive-style month folders: an engine could prune on them, but no query here filters
-        # by month - the lake is a few MB and every build reads all of it
+        # by month - a year of the registry is under 1 MB and every build reads all of it
         return f"{self.root}/{dataset}/month={month:%Y-%m}/{brand_id}.parquet"
 
     def replace_slice(self, path: str, table: pa.Table) -> None:

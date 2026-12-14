@@ -67,7 +67,7 @@ resource "google_bigquery_dataset" "layer" {
 # explicit (the lake's PAGEVIEWS_SCHEMA) rather than autodetected, so the table can be
 # created before the first file lands. Parquet columns are matched by name: a column added
 # to the files is ignored, a missing or retyped one fails the read. No hive partitioning is
-# declared - every query reads the whole lake, a few MB, billed as bytes read from GCS.
+# declared - every query reads the whole lake (under 1 MB a year), billed as bytes read.
 resource "google_bigquery_table" "pageviews" {
   dataset_id          = google_bigquery_dataset.layer["bronze"].dataset_id
   table_id            = "pageviews"
