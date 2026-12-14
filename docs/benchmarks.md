@@ -172,5 +172,6 @@ report rendering and spec parsing; the cloud branches (job statistics,
 
 ```bash
 make bench BRANDS=150 DAYS=730 REPEATS=5
+pulse bench-reconcile --brands 1500 --days 730 --repeats 3   # full vs hierarchical reconciliation
 pulse bench --warehouse snowflake --brands 150 --days 730 --allow-cloud   # billable
 ```

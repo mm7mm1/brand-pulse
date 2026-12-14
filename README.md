@@ -146,8 +146,10 @@ row as column, key, left value and right value.
 
 `pulse bench` runs full refresh, tests, an incremental day, four representative queries and
 reconciliation on a deterministic synthetic dataset of any size, and records only what it
-measured. DuckDB results are in [docs/benchmarks.md](docs/benchmarks.md); BigQuery and
-Snowflake runs need `--allow-cloud` and have not been executed.
+measured. DuckDB results are in [docs/benchmarks.md](docs/benchmarks.md): at 1,500 brands
+the incremental run fell from 87% to 28% of a full refresh. `pulse bench-reconcile` compares
+the two reconciliation modes ([docs/reconciliation.md](docs/reconciliation.md#accuracy-scale-and-cost)).
+BigQuery and Snowflake runs need `--allow-cloud` and have not been executed.
 
 ## Infrastructure
 
