@@ -84,7 +84,8 @@ is an error - and then the lake is not touched.
   of their real traffic.)
 
 **Configuration is data.** The brand registry is the dbt seed, and ingestion reads the
-same file - adding a brand is one CSV row, no code change, no redeploy.
+same file - adding a brand is one CSV row, no code change (on Google Cloud the CSV ships in
+the image, so the image is rebuilt).
 
 **Every layer is tested where its bugs live.**
 - `pytest` (hermetic, no network): retries and backoff, rate limiting, idempotent
@@ -99,6 +100,8 @@ same file - adding a brand is one CSV row, no code change, no redeploy.
 policy see real ERRORs; one alert policy covers skipped brands, crashed jobs, failed
 freshness and failed workflow executions. Service accounts are least-privilege; the
 lake bucket is versioned, so a bad load can be rolled back per file.
+
+The context and the cost of each decision are in [docs/decisions.md](docs/decisions.md).
 
 ## Run it locally
 
@@ -139,6 +142,7 @@ infra/              Terraform: bucket, datasets, external table, jobs, workflow,
 orchestration/      Cloud Workflows definition
 dashboard/          Streamlit app over the gold layer
 tests/              pytest suite + synthetic lake generator for CI
+docs/               design decisions with their context and cost
 ```
 
 ## Next steps
