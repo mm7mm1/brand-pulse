@@ -1,5 +1,8 @@
 # Brand Pulse
 
+[![ci](https://github.com/mm7mm1/brand-pulse/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/mm7mm1/brand-pulse/actions/workflows/ci.yml)
+[![refresh-snapshot](https://github.com/mm7mm1/brand-pulse/actions/workflows/refresh.yml/badge.svg)](https://github.com/mm7mm1/brand-pulse/actions/workflows/refresh.yml)
+
 Share-of-attention analytics for competing brands. Daily Wikipedia pageviews for a
 registry of brands land in a parquet lake, dbt builds a medallion model on top, and a
 dashboard shows which brand owns the category's attention and which days it spiked.
