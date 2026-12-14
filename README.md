@@ -16,10 +16,11 @@ The same code runs in two modes:
 | Orchestration | `make pipeline` | Cloud Scheduler -> Workflows -> Cloud Run jobs |
 | Alerting | exit codes | log-based alert policy -> email |
 
-**Live demo: https://pulse-dashboard-dwtxo5ugja-uc.a.run.app** - the Google Cloud
-deployment below: Cloud Scheduler runs the pipeline every morning, and the dashboard, a
-Cloud Run service, reads `gold` from BigQuery. It scales to zero, so the first visit after
-a quiet spell takes ~20 s.
+**Live demo: offline as of December 2026.** The Google Cloud deployment below (Cloud
+Scheduler runs the pipeline every morning, and the dashboard, a Cloud Run service, reads
+`gold` from BigQuery) lost its billing account, so `pulse-dashboard-dwtxo5ugja-uc.a.run.app`
+returns an error. The dashboard still runs locally on the daily snapshot described next:
+`make setup && make dashboard`, no cloud project or backfill needed.
 
 Without a cloud project, a daily GitHub Action (`refresh.yml`) rebuilds the last year from
 the API, runs the dbt build with all its tests, and publishes the gold tables as parquet to
