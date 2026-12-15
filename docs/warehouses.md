@@ -74,7 +74,7 @@ Nothing in CI or the tests needs a Snowflake account. To run it live:
 | validate the lake files and the table's columns | `BEGIN` |
 | `CREATE TEMPORARY STAGE bronze.load_<run>` | `DELETE FROM bronze.pageviews` |
 | `PUT` each month, check every result row is `UPLOADED` | `COPY INTO ... FORCE = TRUE ON_ERROR = ABORT_STATEMENT`, check every file `LOADED` |
-| `LIST` the stage, check every file and its size | rows and sum of views, overall and per month, equal the lake's |
+| `LIST` the stage, check every file is there and complete | rows and sum of views, overall and per month, equal the lake's |
 | `DROP STAGE` (also after a failure) | `COMMIT`, or `ROLLBACK` on any failure |
 
 Stage operations are not transactional, which is why they all happen before `BEGIN`: an
@@ -83,6 +83,21 @@ From `DELETE` to `COMMIT` everything rolls back together, so `BRONZE.PAGEVIEWS` 
 previous load or this one, never a mix. A process killed inside the transaction never
 commits it: Snowflake aborts the detached transaction (after four hours by default, at once
 with `SYSTEM$ABORT_TRANSACTION`), and until then its table lock makes the next load wait.
+
+What "complete" means: the stage usually holds more bytes than the disk. Internal stages
+default to [`SNOWFLAKE_FULL`](https://docs.snowflake.com/en/sql-reference/sql/create-stage):
+the client encrypts each file before uploading it, and AES padding adds 1 to 16 bytes.
+`AUTO_COMPRESS = FALSE` only turns gzip off. `LIST` reports the stored size, so the loader
+compares three numbers per file:
+
+- `source_size` from `PUT` equals the size on disk when the lake was scanned;
+- when `target_size` from `PUT` is larger, the client reported what it sent, and `LIST`
+  shows exactly that (connector 4.x);
+- when the two are equal, `LIST` shows that size (`SNOWFLAKE_SSE`, no client-side
+  encryption) or that size padded (older clients report the size before encrypting it).
+
+A size proves length, not content, and `LIST`'s MD5 is of the encrypted file, so it cannot
+be compared with the local one. Content is checked after `COPY`, by rows and sums.
 
 The stage is temporary and named after the run: other sessions cannot see it, so
 overlapping runs never read or delete each other's files, and Snowflake drops it with the
@@ -94,8 +109,10 @@ it has seen. The loader prints a SHA-256 fingerprint of the lake files, so two w
 can be shown to have loaded identical input.
 
 `tests/test_snowflake_load.py` checks these paths against a simulated account (temporary
-stages per session, result rows, rollback, injected failures at each step); the real
-Snowflake behaviour is exercised only by `pulse integration` ([integration.md](integration.md)).
+stages per session, client-side encryption, result rows, rollback, injected failures at
+each step). Two tests also run the connector's own `PUT` code offline, against a local
+directory. What a real account returns is exercised only by `pulse integration`
+([integration.md](integration.md)), which has not run yet.
 An earlier version used a permanent stage `bronze.lake`; it is no longer used and can be
 dropped.
 

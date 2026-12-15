@@ -46,8 +46,10 @@ pulse integration --warehouse duckdb    # the same scenario on a second DuckDB f
 
 **Permissions**:
 - Snowflake: what `infra/snowflake` grants - the loader role USAGE, CREATE TABLE and CREATE
-  STAGE on BRONZE (the temporary stage needs CREATE STAGE); the transformer role CREATE
-  TABLE and CREATE VIEW on SILVER, GOLD and CONFIG. Applying it needs SYSADMIN, SECURITYADMIN
+  STAGE on BRONZE; the transformer role SELECT on BRONZE tables, and CREATE TABLE and
+  CREATE VIEW on SILVER, GOLD and CONFIG. The loader owns the table and the stage it creates,
+  which covers PUT, LIST, DELETE, COPY INTO and DROP. Snowflake documents CREATE STAGE as
+  required only for a permanent stage; the grant stays until a real run confirms that. Applying it needs SYSADMIN, SECURITYADMIN
   and, for the resource monitor, ACCOUNTADMIN.
 - GCP: a service account with `roles/bigquery.jobUser` and `roles/bigquery.dataOwner` on the
   dev project only (the run creates and deletes datasets), `roles/storage.objectAdmin` on the

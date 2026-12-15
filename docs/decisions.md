@@ -221,7 +221,9 @@ each other's files, and files left by a crashed run stayed behind.
 
 **Decision.** Each load creates a temporary stage named after its run, verifies every PUT
 and the stage listing before the transaction, and drops the stage afterwards; Snowflake
-drops it with the session anyway.
+drops it with the session anyway. Sizes are compared with what `PUT` reports it sent, not
+with the local file: client-side encryption pads every file
+([warehouses.md](warehouses.md#how-the-loader-keeps-bronze-consistent)).
 
 **Cost.** Concurrent loads still replace the same table; the last commit wins, and each
 has checked its own load.
