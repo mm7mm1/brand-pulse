@@ -49,6 +49,7 @@ log = logging.getLogger(__name__)
 SCHEMA = "bronze"
 TABLE = f"{SCHEMA}.pageviews"
 FILE_FORMAT = "type = parquet use_logical_type = true"
+AES_BLOCK = 16  # bytes; the client pads every file it encrypts to a whole block
 
 # Nullable on purpose: the dbt tests reject nulls on every warehouse alike, instead of
 # Snowflake failing at load time while DuckDB and BigQuery fail in dbt.
@@ -89,8 +90,8 @@ class LakeSnapshot:
     def months(self) -> list[Path]:
         return sorted({f.parent for f in self.files})
 
-    def staged_names(self) -> dict[str, int]:
-        """month/file -> size: what LIST must show once every PUT has landed."""
+    def local_sizes(self) -> dict[str, int]:
+        """month/file -> bytes on disk. The stage may hold more: see `_upload_is_complete`."""
         return {
             f"{f.parent.name.removeprefix('month=')}/{f.name}": f.stat().st_size for f in self.files
         }
@@ -230,27 +231,66 @@ def load(
 
 
 def _stage(cur: Any, stage: str, dataset: str, snapshot: LakeSnapshot) -> None:
+    uploaded: dict[str, tuple[int, int]] = {}
     for month_dir in snapshot.months:
         # The local path holds `=` (month=2026-11), so the file URI is quoted
         local = _sql_literal(f"file://{month_dir.resolve().as_posix()}/*.parquet")
-        target = f"@{stage}/{dataset}/{month_dir.name.removeprefix('month=')}/"
-        cur.execute(f"put {local} {target} auto_compress = false overwrite = true parallel = 4")
-        failed = [r for r in _rows(cur) if str(r.get("status", "")).upper() != "UPLOADED"]
+        month = month_dir.name.removeprefix("month=")
+        cur.execute(
+            f"put {local} @{stage}/{dataset}/{month}/ "
+            "auto_compress = false overwrite = true parallel = 4"
+        )
+        rows = _rows(cur)
+        failed = [r for r in rows if str(r.get("status", "")).upper() != "UPLOADED"]
         if failed:
             raise RuntimeError(f"PUT did not upload every file of {month_dir.name}: {failed[:3]}")
+        for r in rows:
+            uploaded[f"{month}/{r['target']}"] = (int(r["source_size"]), int(r["target_size"]))
     # PUT reports per call; LIST shows what the stage holds, so a file that went missing
     # or arrived truncated stops the load before the table is touched
     cur.execute(f"list @{stage}/{dataset}/")
     staged = {r["name"].split(f"/{dataset}/", 1)[-1]: int(r["size"]) for r in _rows(cur)}
-    expected = snapshot.staged_names()
-    if staged != expected:
-        missing = sorted(expected.keys() - staged.keys())
-        unexpected = sorted(staged.keys() - expected.keys())
-        sizes = sorted(n for n in expected.keys() & staged.keys() if expected[n] != staged[n])
-        raise RuntimeError(
-            f"stage does not hold the lake: missing {missing[:5]}, unexpected {unexpected[:5]}, "
-            f"size differs {sizes[:5]}"
-        )
+    _check_stage(snapshot.local_sizes(), uploaded, staged)
+
+
+def _check_stage(
+    local: dict[str, int], uploaded: dict[str, tuple[int, int]], staged: dict[str, int]
+) -> None:
+    problems = []
+    if missing := sorted(local.keys() - staged.keys()):
+        problems.append(f"missing {missing[:5]}")
+    if unexpected := sorted(staged.keys() - local.keys()):
+        problems.append(f"unexpected {unexpected[:5]}")
+    if unreported := sorted(local.keys() - uploaded.keys()):
+        problems.append(f"not reported by PUT {unreported[:5]}")
+    sizes = [
+        f"{name} (local {local[name]}, PUT read {uploaded[name][0]} and sent "
+        f"{uploaded[name][1]}, stage holds {staged[name]})"
+        for name in sorted(local.keys() & uploaded.keys() & staged.keys())
+        if not _upload_is_complete(local[name], *uploaded[name], staged[name])
+    ]
+    if sizes:
+        problems.append(f"incomplete or changed: {', '.join(sizes[:5])}")
+    if problems:
+        raise RuntimeError("stage does not hold the lake: " + "; ".join(problems))
+
+
+def _upload_is_complete(local: int, source: int, target: int, stored: int) -> bool:
+    """Whether the stage holds all of a file, from its size on disk, PUT's source_size and
+    target_size, and LIST's size.
+
+    The stage legitimately holds more bytes than the disk: internal stages default to
+    SNOWFLAKE_FULL, where the client encrypts each file before uploading it, and AES-CBC
+    padding adds 1 to 16 bytes - a whole block to a file that already fills its last one.
+    AUTO_COMPRESS = FALSE only turns gzip off. LIST reports the stored, encrypted size.
+    """
+    if source != local:  # the file changed after the lake was scanned
+        return False
+    if target > source:  # the client reports the bytes it sent: they must all be there
+        return stored == target
+    # Equal: either the stage is SNOWFLAKE_SSE and the client sent the file as it is, or an
+    # older client reported the size before encrypting. Smaller: part of the file was sent.
+    return target == source and stored in (source, source + AES_BLOCK - source % AES_BLOCK)
 
 
 def _check_copy(snapshot: LakeSnapshot, results: list[dict[str, Any]]) -> None:

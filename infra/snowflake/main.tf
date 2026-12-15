@@ -95,7 +95,10 @@ resource "snowflake_grant_privileges_to_account_role" "database_usage" {
 }
 
 locals {
-  # role -> schema -> privileges on the schema itself
+  # role -> schema -> privileges on the schema itself. The loader owns the table and the
+  # stage it creates, so it needs no grants on them. Snowflake documents CREATE STAGE as
+  # required only for permanent stages; the loader's are temporary, and the grant can go
+  # once a run on a real account has confirmed it.
   schema_grants = merge(
     { "loader.BRONZE" = { role = "loader", schema = "BRONZE", privileges = ["USAGE", "CREATE TABLE", "CREATE STAGE"] } },
     { "transformer.BRONZE" = { role = "transformer", schema = "BRONZE", privileges = ["USAGE"] } },

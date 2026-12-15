@@ -4,12 +4,19 @@ verification and failure modes.
 The simulation models what the loader relies on - temporary stages visible only to their
 own session, PUT/LIST/COPY result rows, DELETE and COPY undone by ROLLBACK - not Snowflake
 itself. Whether Snowflake behaves so is checked only by the integration workflow.
+
+Stored sizes follow client-side encryption, the default of internal stages. Two things keep
+that part honest: the connector's own PUT code runs offline against a local directory, and
+the sizes Snowflake's tutorial shows for PUT and LIST are a test case.
 """
 
+import base64
 import copy
+import os
 import re
 from datetime import UTC, date, datetime
 from pathlib import Path
+from types import SimpleNamespace
 
 import pyarrow as pa
 import pyarrow.compute as pc
@@ -19,12 +26,19 @@ import pytest
 from pulse.config import Brand
 from pulse.ingest import run
 from pulse.lake import Lake
-from pulse.snowflake_load import TABLE_COLUMNS, load, scan_lake
+from pulse.snowflake_load import TABLE_COLUMNS, _upload_is_complete, load, scan_lake
 from pulse.synthetic import SyntheticClient
 
 NIKE = Brand("nike", "Nike", "sportswear", "en.wikipedia", "Nike,_Inc.")
 PUMA = Brand("puma", "Puma", "sportswear", "en.wikipedia", "Puma_(brand)")
 NOW = datetime(2026, 11, 10, 6, tzinfo=UTC)
+PUT_COLUMNS = ["source", "target", "source_size", "target_size", "source_compression",
+               "target_compression", "status", "message"]  # fmt: skip
+
+
+def encrypted_size(n):
+    """PKCS padding to 16-byte AES blocks: a file that fills its last block gets one more."""
+    return (n // 16 + 1) * 16
 
 
 class Account:
@@ -39,13 +53,59 @@ class Account:
 
 
 class Session:
+    """`encryption` is the stage's type. `client` is what PUT reports as target_size: the
+    bytes it "sent" (connector 4.x) or the size "before_encryption" (older clients)."""
+
     def __init__(self, account, faults):
         self.account, self.faults = account, faults
+        self.encryption = faults.pop("encryption", "SNOWFLAKE_FULL")
+        self.client = faults.pop("client", "sent")
         self.stages = {}  # temporary stages live and die with the session
         self.statements, self.snapshot = [], None
 
     def cursor(self):
         return Cursor(self)
+
+    def put(self, local):
+        """PUT's result rows, and the size of each file as stored."""
+        rows, stored = [], {}
+        for path in sorted(Path(local).glob("*.parquet")):
+            size = path.stat().st_size
+            stored[path.name] = encrypted_size(size) if self.encryption.endswith("FULL") else size
+            sent = stored[path.name] if self.client == "sent" else size
+            status = self.faults.get("put_status", "UPLOADED")
+            rows.append((path.name, path.name, size, sent, "PARQUET", "PARQUET", status, ""))
+        return rows, stored
+
+
+class ConnectorSession(Session):
+    """PUT is the connector's real transfer agent, storing into a local directory."""
+
+    def put(self, local):
+        _, rows, stored = connector_put(Path(local), self.encryption)
+        return rows, stored
+
+
+def connector_put(local, encryption):
+    agent_module = pytest.importorskip("snowflake.connector.file_transfer_agent")
+    stage = local.parent.parent / "stored" / local.name
+    data = {
+        "command": "UPLOAD",
+        "src_locations": [f"{local}/*.parquet"],
+        "autoCompress": False,
+        "sourceCompression": "auto_detect",
+        "stageInfo": {"locationType": "LOCAL_FS", "location": str(stage), "creds": {}},
+    }
+    if encryption == "SNOWFLAKE_FULL":  # the server sends key material only for this type
+        key = base64.b64encode(os.urandom(16)).decode()
+        data["encryptionMaterial"] = {"queryStageMasterKey": key, "queryId": "q", "smkId": 1}
+    connection = SimpleNamespace(converter_class=None)
+    cursor = SimpleNamespace(connection=connection, _connection=connection)
+    agent = agent_module.SnowflakeFileTransferAgent(cursor, "put", {"data": data})
+    agent.execute()
+    result = agent.result()
+    columns = [c["name"] for c in result["rowtype"]]
+    return columns, result["rowset"], {f.name: f.stat().st_size for f in stage.iterdir()}
 
 
 class Cursor:
@@ -77,12 +137,11 @@ class Cursor:
             local, stage, month = re.match(
                 r"put 'file://(.+)/\*\.parquet' @(\S+?)/pageviews/(\S+)/", sql
             ).groups()
-            rows = []
-            for path in sorted(Path(local).glob("*.parquet")):
-                size = path.stat().st_size - (1 if f.get("truncate") == path.name else 0)
-                s.stages[stage][f"pageviews/{month}/{path.name}"] = (path, size)
-                rows.append((str(path), path.name, size, size, f.get("put_status", "UPLOADED")))
-            self._result(["source", "target", "source_size", "target_size", "status"], rows)
+            rows, stored = s.put(local)
+            for name, size in stored.items():
+                size += f.get("stored_off_by", {}).get(name, 0)
+                s.stages[stage][f"pageviews/{month}/{name}"] = (Path(local) / name, size)
+            self._result(PUT_COLUMNS, [r for r in rows if r[0] != f.get("unreported")])
         elif sql.startswith("list @"):
             stage = sql.split("@")[1].split("/")[0]
             self._result(
@@ -186,7 +245,12 @@ def test_a_stage_of_another_session_is_invisible(lake):
     "fault, message",
     [
         ({"put_status": "ERROR"}, "PUT did not upload every file"),
-        ({"truncate": "nike.parquet"}, "size differs"),
+        ({"stored_off_by": {"nike.parquet": -1}}, "incomplete or changed: 2026-10/nike"),
+        ({"stored_off_by": {"nike.parquet": -16}}, "incomplete or changed: 2026-10/nike"),
+        ({"stored_off_by": {"nike.parquet": 16}}, "incomplete or changed: 2026-10/nike"),
+        ({"stored_off_by": {"nike.parquet": -1}, "encryption": "SNOWFLAKE_SSE"}, "incomplete"),
+        ({"stored_off_by": {"nike.parquet": -32}, "client": "before_encryption"}, "incomplete"),
+        ({"unreported": "puma.parquet"}, "not reported by PUT"),
         ({"lose": "puma.parquet"}, "missing"),
         ({"fail_on": ["put "]}, "simulated failure: put"),
     ],
@@ -200,6 +264,65 @@ def test_staging_failures_leave_the_table_untouched(lake, fault, message):
         load(failing, lake)
     assert "begin" not in failing.statements and account.table == before
     assert failing.stages == {} and failing.statements[-1].startswith("drop stage")
+
+
+@pytest.mark.parametrize("encryption", ["SNOWFLAKE_FULL", "SNOWFLAKE_SSE"])
+@pytest.mark.parametrize("client", ["sent", "before_encryption"])
+def test_a_complete_upload_is_accepted_whatever_the_stage_encryption(lake, encryption, client):
+    account = Account()
+    load(account.session(encryption=encryption, client=client), lake)
+    assert holds_lake(account, lake)
+
+
+@pytest.mark.parametrize("encryption", ["SNOWFLAKE_FULL", "SNOWFLAKE_SSE"])
+def test_files_put_by_the_real_connector_are_accepted(lake, encryption):
+    account = Account()
+    load(ConnectorSession(account, {"encryption": encryption}), lake)
+    assert holds_lake(account, lake)
+
+
+@pytest.mark.parametrize("encryption", ["SNOWFLAKE_FULL", "SNOWFLAKE_SSE"])
+def test_the_simulated_put_matches_the_real_connector(tmp_path, encryption):
+    local = tmp_path / "lake" / "month"
+    local.mkdir(parents=True)
+    for n in (1024, 1025, 1039, 1040):  # both sides of a block boundary
+        (local / f"{n}.parquet").write_bytes(b"x" * n)
+    columns, rows, stored = connector_put(local, encryption)
+    simulated_rows, simulated_stored = Account().session(encryption=encryption).put(local)
+    sizes = [(r[1], int(r[2]), int(r[3]), r[6]) for r in rows]
+    assert columns == PUT_COLUMNS and stored == simulated_stored
+    assert sizes == [(r[1], r[2], r[3], r[6]) for r in simulated_rows]
+    if encryption == "SNOWFLAKE_FULL":
+        assert stored == {"1024.parquet": 1040, "1025.parquet": 1040, "1039.parquet": 1040,
+                          "1040.parquet": 1056}  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    "put_target_size, list_size", [(287, 288), (274, 288), (295, 304), (288, 304), (299, 304)]
+)
+def test_sizes_shown_in_the_snowflake_tutorial_are_accepted(put_target_size, list_size):
+    """docs.snowflake.com, "Snowflake in 20 minutes": PUT, then LIST of the same five files.
+    The files there are gzipped first, so PUT's target_size stands for the file's size."""
+    size = put_target_size
+    assert encrypted_size(size) == list_size
+    assert _upload_is_complete(local=size, source=size, target=size, stored=list_size)
+
+
+@pytest.mark.parametrize(
+    "local, source, target, stored",
+    [
+        (1024, 1024, 1040, 1024),  # the padding block never arrived
+        (1025, 1025, 1040, 1025),  # cut to the source size: not what the client sent
+        (1024, 1024, 1040, 1039),
+        (1024, 1024, 1024, 1023),
+        (1024, 1024, 1024, 1056),  # two blocks more is not padding
+        (1024, 1024, 1008, 1008),  # the client sent less than it read
+        (1024, 1025, 1040, 1040),  # changed on disk after the scan, hidden by the padding
+        (1024, 1024, 0, 0),
+    ],
+)
+def test_an_incomplete_or_changed_file_is_not_complete(local, source, target, stored):
+    assert not _upload_is_complete(local, source, target, stored)
 
 
 @pytest.mark.parametrize(
