@@ -2,20 +2,49 @@ version: 2
 
 models:
   - name: fct_brand_daily
-    description: Gold fact - daily views per brand, incremental with a restatement lookback.
+    description: >
+      Gold fact - daily views per brand. Incremental: a run replaces every day inside the
+      restatement lookback; older days change only with --full-refresh.
+    data_tests:
+      - unique_key:
+          arguments:
+            columns: [brand_id, view_date]
     columns:
       - name: brand_id
+        data_tests: [not_null]
+      - name: category
         data_tests: [not_null]
       - name: view_date
         data_tests: [not_null]
       - name: views
+        data_tests:
+          - not_null
+          - expression_is_true:
+              arguments:
+                expression: "views >= 0"
+      - name: _loaded_at
         data_tests: [not_null]
 
   - name: fct_share_of_attention
     description: Share of a category's daily pageviews per brand, with 7-day smoothing and WoW.
+    data_tests:
+      - unique_key:
+          arguments:
+            columns: [brand_id, view_date]
+      - expression_is_true:
+          arguments:
+            # null only when the whole category had zero views that day
+            expression: "share_of_attention is null or (share_of_attention >= 0 and share_of_attention <= 1)"
 
   - name: fct_buzz_events
     description: Days when a brand's views jumped far above its trailing baseline.
+    data_tests:
+      - unique_key:
+          arguments:
+            columns: [brand_id, view_date]
+      - expression_is_true:
+          arguments:
+            expression: "z_score >= {{ var('buzz_z_threshold') }} and lift >= 1"
 
 unit_tests:
   - name: buzz_event_is_scored_against_previous_days_only
@@ -38,4 +67,26 @@ unit_tests:
           - {brand_id: nike, brand_name: Nike, category: sportswear, view_date: 2026-11-05, views: 12}
     expect:
       rows:
-        - {brand_id: nike, view_date: 2026-11-04, views: 50, baseline_views: 11, z_score: 39.0}
+        - {brand_id: nike, view_date: 2026-11-04, views: 50, baseline_views: 11, lift: 4.55, z_score: 39.0}
+
+  - name: shares_split_the_category_and_a_silent_category_is_null
+    description: >
+      Shares divide by the category's total for the day. A category with zero views gets a
+      null share instead of a division-by-zero error (BigQuery and Snowflake raise on x / 0).
+    model: fct_share_of_attention
+    overrides:
+      macros:
+        is_incremental: false
+    given:
+      - input: ref('fct_brand_daily')
+        rows:
+          - {brand_id: nike, brand_name: Nike, category: sportswear, view_date: 2026-11-01, views: 1}
+          - {brand_id: puma, brand_name: Puma, category: sportswear, view_date: 2026-11-01, views: 2}
+          - {brand_id: adidas, brand_name: Adidas, category: sportswear, view_date: 2026-11-01, views: 0}
+          - {brand_id: netflix, brand_name: Netflix, category: streaming, view_date: 2026-11-01, views: 0}
+    expect:
+      rows:
+        - {brand_id: nike, view_date: 2026-11-01, share_of_attention: 0.3333333333333333}
+        - {brand_id: puma, view_date: 2026-11-01, share_of_attention: 0.6666666666666666}
+        - {brand_id: adidas, view_date: 2026-11-01, share_of_attention: 0.0}
+        - {brand_id: netflix, view_date: 2026-11-01, share_of_attention: null}

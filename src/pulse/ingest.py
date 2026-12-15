@@ -14,15 +14,22 @@ from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
+from typing import Protocol
 
 import pyarrow as pa
 
 from pulse.config import Brand
 from pulse.lake import PAGEVIEWS_SCHEMA, Lake
-from pulse.wiki import SourceError, WikiClient
+from pulse.wiki import SourceError
 
 DATASET = "pageviews"
 log = logging.getLogger(__name__)
+
+
+class PageviewsSource(Protocol):
+    """WikiClient, or a synthetic stand-in for tests and benchmarks."""
+
+    def daily_views(self, project: str, article: str, start: date, end: date) -> list[dict]: ...
 
 
 def default_window(today: date, lookback_days: int) -> tuple[date, date]:
@@ -57,7 +64,7 @@ class RunSummary:
 
 def run(
     brands: Iterable[Brand],
-    client: WikiClient,
+    client: PageviewsSource,
     lake: Lake,
     start: date,
     end: date,

@@ -2,7 +2,14 @@ version: 2
 
 models:
   - name: stg_wiki__pageviews
-    description: Daily pageviews per brand article, typed.
+    description: >
+      Daily pageviews per brand, typed. No deduplication: the lake holds one file per
+      brand-month, so a duplicate here is a broken load and fails the build instead of
+      being silently collapsed.
+    data_tests:
+      - unique_key:
+          arguments:
+            columns: [brand_id, view_date]
     columns:
       - name: brand_id
         data_tests:
@@ -15,5 +22,11 @@ models:
         data_tests: [not_null]
       - name: views
         data_tests: [not_null]
+      - name: _loaded_at
+        data_tests: [not_null]
+      - name: _lake_month
+        description: >
+          The lake folder of the row (YYYY-MM). An incremental fct_brand_daily filters on it
+          so DuckDB skips the folders before its window instead of opening every file.
   - name: stg_brands
     description: The brand registry, as loaded from the seed.

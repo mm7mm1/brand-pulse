@@ -91,3 +91,24 @@ def test_find_redirects_maps_registry_titles_back_from_normalized_form():
 
     found = find_redirects(["Claude_(language_model)", "ASICS", "Adidas"], session=Session())
     assert found == {"Claude_(language_model)": "Claude_(AI)", "ASICS": "Asics"}
+
+
+def test_retry_after_accepts_http_date_and_caps_long_waits():
+    from datetime import UTC, datetime
+
+    from pulse.wiki import MAX_RETRY_AFTER, parse_retry_after
+
+    now = datetime(2026, 11, 10, 6, 0, 0, tzinfo=UTC)
+    assert parse_retry_after("Tue, 10 Nov 2026 06:00:30 GMT", now=now) == 30.0
+    assert parse_retry_after("86400") == MAX_RETRY_AFTER
+    assert parse_retry_after("-5") == 0.0
+    assert parse_retry_after("soon") is None  # falls back to exponential backoff
+    assert parse_retry_after(None) is None
+
+
+def test_unparseable_retry_after_backs_off_instead_of_failing():
+    ok = FakeResponse(200, {"items": []})
+    sleeps = []
+    session = ScriptedSession(FakeResponse(429, headers={"Retry-After": "soon"}), ok)
+    client(session, sleeps).daily_views("en.wikipedia", "X", date(2026, 11, 1), date(2026, 11, 1))
+    assert sleeps == [1]

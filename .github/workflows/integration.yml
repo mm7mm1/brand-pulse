@@ -1,0 +1,82 @@
+name: integration
+
+# Live warehouse runs: billable, so manual only, and each warehouse's secrets live in a
+# protected GitHub environment of the same name, behind a required reviewer. The target
+# must be an isolated development database or project (docs/integration.md): the run
+# drops what it built, and refuses unless PULSE_INTEGRATION_CONFIRM names the target.
+on:
+  workflow_dispatch:
+    inputs:
+      warehouse:
+        description: Warehouse to build and reconcile against DuckDB
+        type: choice
+        options: [snowflake, bigquery]
+
+permissions:
+  contents: read
+  id-token: write # Workload Identity Federation for BigQuery: no key files
+
+concurrency:
+  group: integration-${{ inputs.warehouse }}
+
+jobs:
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: ${{ inputs.warehouse }}
+    env:
+      # Snowflake: account, user and key are secrets; object names are variables
+      SNOWFLAKE_ACCOUNT: ${{ secrets.SNOWFLAKE_ACCOUNT }}
+      SNOWFLAKE_USER: ${{ secrets.SNOWFLAKE_USER }}
+      SNOWFLAKE_DATABASE: ${{ vars.SNOWFLAKE_DATABASE }}
+      SNOWFLAKE_WAREHOUSE: ${{ vars.SNOWFLAKE_WAREHOUSE }}
+      SNOWFLAKE_ROLE: ${{ vars.SNOWFLAKE_ROLE }}
+      SNOWFLAKE_LOADER_ROLE: ${{ vars.SNOWFLAKE_LOADER_ROLE }}
+      # BigQuery: a dedicated project whose external table reads the CI lake bucket
+      GCP_PROJECT: ${{ vars.GCP_PROJECT }}
+      PULSE_BQ_LOCATION: ${{ vars.PULSE_BQ_LOCATION }}
+      PULSE_INTEGRATION_GCS: ${{ vars.PULSE_INTEGRATION_GCS }}
+      PULSE_INTEGRATION_CONFIRM: ${{ vars.PULSE_INTEGRATION_CONFIRM }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: pip install -e ".[transform,${{ inputs.warehouse }},dev]"
+
+      - name: Snowflake key
+        if: inputs.warehouse == 'snowflake'
+        env:
+          KEY: ${{ secrets.SNOWFLAKE_PRIVATE_KEY }}
+        run: |
+          umask 077
+          printf '%s\n' "$KEY" > "$RUNNER_TEMP/snowflake_key.p8"
+          echo "SNOWFLAKE_PRIVATE_KEY_PATH=$RUNNER_TEMP/snowflake_key.p8" >> "$GITHUB_ENV"
+
+      - uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed # v2.1.13
+        if: inputs.warehouse == 'bigquery'
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_SERVICE_ACCOUNT }}
+
+      # Full refresh, correction, repeat, controlled failures and recovery, each checked
+      # against the DuckDB reference; drops what it built, also after a failure
+      - name: Integration scenario
+        env:
+          SNOWFLAKE_PRIVATE_KEY_PASSPHRASE: ${{ secrets.SNOWFLAKE_PRIVATE_KEY_PASSPHRASE }}
+        run: |
+          target=${{ inputs.warehouse }}
+          [ "$target" = bigquery ] && target="bigquery:$GCP_PROJECT"
+          pulse integration --warehouse "$target" --report integration.json
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: integration-${{ inputs.warehouse }}
+          path: integration.json
+          if-no-files-found: ignore
+
+      - name: Remove the key
+        if: always() && inputs.warehouse == 'snowflake'
+        run: rm -f "$RUNNER_TEMP/snowflake_key.p8"

@@ -1,0 +1,24 @@
+# Static analysis of both Terraform roots: checkov --config-file infra/.checkov.yaml
+# Every skip is a decision, with its reason; anything else fails CI.
+directory:
+  - infra
+framework:
+  - terraform
+compact: true
+quiet: true
+skip-check:
+  # Customer-managed keys (CMEK) for the bucket, datasets, table and registry: the data is
+  # public Wikipedia pageviews; Google-managed encryption is adequate, and KMS keys would
+  # add cost and a key-rotation duty for nothing to protect.
+  - CKV_GCP_80
+  - CKV_GCP_81
+  - CKV_GCP_84
+  # Access logging on the lake bucket: public data, and Cloud Audit Logs already record
+  # admin activity; usage logs would need a second bucket to hold them.
+  - CKV_GCP_62
+  # Deletion protection on bronze.pageviews: it is an external table, a definition over the
+  # lake with no data of its own; the lake bucket refuses destroy while it holds objects.
+  - CKV_GCP_121
+  # Roles on the default compute service account: `gcloud builds submit` runs as it. A
+  # dedicated build service account is the fix, listed in the README's known limitations.
+  - CKV_GCP_46

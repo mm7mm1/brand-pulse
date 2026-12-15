@@ -11,3 +11,5 @@ transform/dbt_packages/
 .DS_Store
 transform/.user.yml
 snapshot/
+.venv-checkov/
+.env

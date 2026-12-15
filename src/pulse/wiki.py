@@ -5,7 +5,8 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from datetime import date
+from datetime import UTC, date, datetime
+from email.utils import parsedate_to_datetime
 from urllib.parse import quote
 
 import requests
@@ -14,6 +15,7 @@ API = "https://wikimedia.org/api/rest_v1/metrics/pageviews/per-article"
 ACTION_API = "https://{lang}.wikipedia.org/w/api.php"
 USER_AGENT = "BrandPulse/0.1 (https://github.com/mm7mm1/brand-pulse; data pipeline demo)"
 RETRY_STATUSES = {429, 500, 502, 503, 504}
+MAX_RETRY_AFTER = 300.0  # a server asking for longer is treated as down for this run
 
 log = logging.getLogger(__name__)
 
@@ -89,9 +91,27 @@ class WikiClient:
         raise AssertionError("unreachable")
 
     def _pause(self, attempt: int, retry_after: str | None, reason: str) -> None:
-        delay = float(retry_after) if retry_after else self.backoff_seconds * 2 ** (attempt - 1)
+        delay = parse_retry_after(retry_after)
+        if delay is None:
+            delay = self.backoff_seconds * 2 ** (attempt - 1)
         log.warning("retrying in %.0fs after %s (attempt %d)", delay, reason, attempt)
         self.sleep(delay)
+
+
+def parse_retry_after(value: str | None, now: datetime | None = None) -> float | None:
+    """Retry-After is either delay-seconds or an HTTP-date (RFC 9110). An unparseable value
+    falls back to exponential backoff instead of failing the brand, and a huge one is capped."""
+    if not value:
+        return None
+    try:
+        seconds = float(value)
+    except ValueError:
+        try:
+            when = parsedate_to_datetime(value)
+        except (TypeError, ValueError):
+            return None
+        seconds = (when - (now or datetime.now(UTC))).total_seconds()
+    return min(max(seconds, 0.0), MAX_RETRY_AFTER)
 
 
 def find_redirects(

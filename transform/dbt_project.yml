@@ -1,7 +1,8 @@
 name: brand_pulse
-version: "1.0.0"
+version: "1.1.0"
 config-version: 2
 profile: brand_pulse
+require-dbt-version: [">=1.11.0", "<1.12.0"]
 
 model-paths: ["models"]
 seed-paths: ["seeds"]
@@ -17,6 +18,9 @@ vars:
 seeds:
   brand_pulse:
     +schema: config
+    # Unquoted columns: Snowflake folds them to upper case like every other identifier,
+    # so models can refer to brand_id without quotes on all three warehouses
+    +quote_columns: false
 
 models:
   brand_pulse:

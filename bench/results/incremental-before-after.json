@@ -1,0 +1,731 @@
+{
+  "description": "Incremental marts before (52a4099) and after the change, DuckDB, 3 independent runs per scale and version; each phase runs once per run. wall = phase wall seconds, nodes = dbt execution seconds per model or test.",
+  "runs": [
+    {
+      "version": "before",
+      "brands": 1500,
+      "days": 730,
+      "measured_at": "2026-12-14T21:16:19+00:00",
+      "environment": {
+        "git_sha": "52a4099",
+        "git_dirty": true,
+        "platform": "macOS-27.0.1-arm64-arm-64bit",
+        "machine": "arm64",
+        "cpu_count": 10,
+        "python": "3.11.9",
+        "packages": {
+          "dbt-core": "1.11.17",
+          "dbt-duckdb": "1.11.1",
+          "dbt-bigquery": "1.11.3",
+          "dbt-snowflake": "1.11.6",
+          "duckdb": "1.1.3"
+        }
+      },
+      "phases": {
+        "full_refresh": {
+          "wall": 5.938,
+          "nodes": {
+            "stg_brands": 0.033,
+            "stg_wiki__pageviews": 0.205,
+            "fct_brand_daily": 3.997,
+            "fct_buzz_events": 0.252,
+            "fct_share_of_attention": 0.448
+          }
+        },
+        "tests": {
+          "wall": 7.968,
+          "nodes": {}
+        },
+        "incremental": {
+          "wall": 5.148,
+          "nodes": {
+            "stg_brands": 0.02,
+            "stg_wiki__pageviews": 0.297,
+            "fct_brand_daily": 3.543,
+            "fct_buzz_events": 0.22,
+            "fct_share_of_attention": 0.565
+          }
+        }
+      }
+    },
+    {
+      "version": "before",
+      "brands": 1500,
+      "days": 730,
+      "measured_at": "2026-12-14T21:17:56+00:00",
+      "environment": {
+        "git_sha": "52a4099",
+        "git_dirty": true,
+        "platform": "macOS-27.0.1-arm64-arm-64bit",
+        "machine": "arm64",
+        "cpu_count": 10,
+        "python": "3.11.9",
+        "packages": {
+          "dbt-core": "1.11.17",
+          "dbt-duckdb": "1.11.1",
+          "dbt-bigquery": "1.11.3",
+          "dbt-snowflake": "1.11.6",
+          "duckdb": "1.1.3"
+        }
+      },
+      "phases": {
+        "full_refresh": {
+          "wall": 6.081,
+          "nodes": {
+            "stg_brands": 0.035,
+            "stg_wiki__pageviews": 0.205,
+            "fct_brand_daily": 4.651,
+            "fct_buzz_events": 0.196,
+            "fct_share_of_attention": 0.454
+          }
+        },
+        "tests": {
+          "wall": 9.511,
+          "nodes": {}
+        },
+        "incremental": {
+          "wall": 4.57,
+          "nodes": {
+            "stg_brands": 0.02,
+            "stg_wiki__pageviews": 0.301,
+            "fct_brand_daily": 2.993,
+            "fct_buzz_events": 0.245,
+            "fct_share_of_attention": 0.576
+          }
+        }
+      }
+    },
+    {
+      "version": "before",
+      "brands": 1500,
+      "days": 730,
+      "measured_at": "2026-12-14T21:19:37+00:00",
+      "environment": {
+        "git_sha": "52a4099",
+        "git_dirty": true,
+        "platform": "macOS-27.0.1-arm64-arm-64bit",
+        "machine": "arm64",
+        "cpu_count": 10,
+        "python": "3.11.9",
+        "packages": {
+          "dbt-core": "1.11.17",
+          "dbt-duckdb": "1.11.1",
+          "dbt-bigquery": "1.11.3",
+          "dbt-snowflake": "1.11.6",
+          "duckdb": "1.1.3"
+        }
+      },
+      "phases": {
+        "full_refresh": {
+          "wall": 5.748,
+          "nodes": {
+            "stg_brands": 0.04,
+            "stg_wiki__pageviews": 0.217,
+            "fct_brand_daily": 4.073,
+            "fct_buzz_events": 0.267,
+            "fct_share_of_attention": 0.505
+          }
+        },
+        "tests": {
+          "wall": 9.089,
+          "nodes": {}
+        },
+        "incremental": {
+          "wall": 6.177,
+          "nodes": {
+            "stg_brands": 0.021,
+            "stg_wiki__pageviews": 0.333,
+            "fct_brand_daily": 4.321,
+            "fct_buzz_events": 0.358,
+            "fct_share_of_attention": 0.696
+          }
+        }
+      }
+    },
+    {
+      "version": "before",
+      "brands": 500,
+      "days": 730,
+      "measured_at": "2026-12-14T21:13:38+00:00",
+      "environment": {
+        "git_sha": "52a4099",
+        "git_dirty": true,
+        "platform": "macOS-27.0.1-arm64-arm-64bit",
+        "machine": "arm64",
+        "cpu_count": 10,
+        "python": "3.11.9",
+        "packages": {
+          "dbt-core": "1.11.17",
+          "dbt-duckdb": "1.11.1",
+          "dbt-bigquery": "1.11.3",
+          "dbt-snowflake": "1.11.6",
+          "duckdb": "1.1.3"
+        }
+      },
+      "phases": {
+        "full_refresh": {
+          "wall": 2.275,
+          "nodes": {
+            "stg_brands": 0.04,
+            "stg_wiki__pageviews": 0.1,
+            "fct_brand_daily": 1.1,
+            "fct_buzz_events": 0.101,
+            "fct_share_of_attention": 0.229
+          }
+        },
+        "tests": {
+          "wall": 3.338,
+          "nodes": {}
+        },
+        "incremental": {
+          "wall": 2.108,
+          "nodes": {
+            "stg_brands": 0.02,
+            "stg_wiki__pageviews": 0.076,
+            "fct_brand_daily": 0.956,
+            "fct_buzz_events": 0.08,
+            "fct_share_of_attention": 0.221
+          }
+        }
+      }
+    },
+    {
+      "version": "before",
+      "brands": 500,
+      "days": 730,
+      "measured_at": "2026-12-14T21:14:13+00:00",
+      "environment": {
+        "git_sha": "52a4099",
+        "git_dirty": true,
+        "platform": "macOS-27.0.1-arm64-arm-64bit",
+        "machine": "arm64",
+        "cpu_count": 10,
+        "python": "3.11.9",
+        "packages": {
+          "dbt-core": "1.11.17",
+          "dbt-duckdb": "1.11.1",
+          "dbt-bigquery": "1.11.3",
+          "dbt-snowflake": "1.11.6",
+          "duckdb": "1.1.3"
+        }
+      },
+      "phases": {
+        "full_refresh": {
+          "wall": 2.118,
+          "nodes": {
+            "stg_brands": 0.032,
+            "stg_wiki__pageviews": 0.086,
+            "fct_brand_daily": 0.947,
+            "fct_buzz_events": 0.131,
+            "fct_share_of_attention": 0.254
+          }
+        },
+        "tests": {
+          "wall": 3.308,
+          "nodes": {}
+        },
+        "incremental": {
+          "wall": 2.143,
+          "nodes": {
+            "stg_brands": 0.02,
+            "stg_wiki__pageviews": 0.074,
+            "fct_brand_daily": 0.984,
+            "fct_buzz_events": 0.087,
+            "fct_share_of_attention": 0.226
+          }
+        }
+      }
+    },
+    {
+      "version": "before",
+      "brands": 500,
+      "days": 730,
+      "measured_at": "2026-12-14T21:14:47+00:00",
+      "environment": {
+        "git_sha": "52a4099",
+        "git_dirty": true,
+        "platform": "macOS-27.0.1-arm64-arm-64bit",
+        "machine": "arm64",
+        "cpu_count": 10,
+        "python": "3.11.9",
+        "packages": {
+          "dbt-core": "1.11.17",
+          "dbt-duckdb": "1.11.1",
+          "dbt-bigquery": "1.11.3",
+          "dbt-snowflake": "1.11.6",
+          "duckdb": "1.1.3"
+        }
+      },
+      "phases": {
+        "full_refresh": {
+          "wall": 2.293,
+          "nodes": {
+            "stg_brands": 0.032,
+            "stg_wiki__pageviews": 0.086,
+            "fct_brand_daily": 1.164,
+            "fct_buzz_events": 0.089,
+            "fct_share_of_attention": 0.223
+          }
+        },
+        "tests": {
+          "wall": 3.206,
+          "nodes": {}
+        },
+        "incremental": {
+          "wall": 1.767,
+          "nodes": {
+            "stg_brands": 0.02,
+            "stg_wiki__pageviews": 0.077,
+            "fct_brand_daily": 0.818,
+            "fct_buzz_events": 0.089,
+            "fct_share_of_attention": 0.201
+          }
+        }
+      }
+    },
+    {
+      "version": "after",
+      "brands": 1500,
+      "days": 730,
+      "measured_at": "2026-12-14T21:34:47+00:00",
+      "environment": {
+        "git_sha": "52a4099",
+        "git_dirty": true,
+        "platform": "macOS-27.0.1-arm64-arm-64bit",
+        "machine": "arm64",
+        "cpu_count": 10,
+        "python": "3.11.9",
+        "packages": {
+          "dbt-core": "1.11.17",
+          "dbt-duckdb": "1.11.1",
+          "dbt-bigquery": "1.11.3",
+          "dbt-snowflake": "1.11.6",
+          "duckdb": "1.1.3"
+        }
+      },
+      "phases": {
+        "full_refresh": {
+          "wall": 5.463,
+          "nodes": {
+            "stg_brands": 0.031,
+            "stg_wiki__pageviews": 0.197,
+            "fct_brand_daily": 3.977,
+            "fct_buzz_events": 0.261,
+            "fct_share_of_attention": 0.554
+          }
+        },
+        "tests": {
+          "wall": 12.105,
+          "nodes": {
+            "accepted_values_brands_category__sportswear__streaming__ai_assistants": 0.037,
+            "assert_active_brands_are_current": 0.045,
+            "assert_marts_match_the_registry": 0.045,
+            "assert_shares_sum_to_one": 0.013,
+            "assert_no_missing_days": 0.022,
+            "expression_is_true_fct_brand_daily_views__views_0": 0.024,
+            "expression_is_true_fct_buzz_events_z_score_var_buzz_z_threshold_and_lift_1": 0.016,
+            "expression_is_true_fct_share_of_attention_share_of_attention_is_null_or_share_of_attention_0_and_share_of_attention_1_": 0.018,
+            "not_null_brands_articles": 0.017,
+            "not_null_brands_brand_id": 0.015,
+            "not_null_fct_brand_daily__loaded_at": 0.014,
+            "not_null_fct_brand_daily_brand_id": 0.016,
+            "not_null_fct_brand_daily_category": 0.015,
+            "not_null_fct_brand_daily_view_date": 0.014,
+            "not_null_fct_brand_daily_views": 0.016,
+            "not_null_stg_wiki__pageviews_brand_id": 3.63,
+            "not_null_stg_wiki__pageviews_view_date": 5.334,
+            "not_null_stg_wiki__pageviews__loaded_at": 5.556,
+            "unique_brands_brand_id": 0.009,
+            "unique_key_fct_brand_daily_brand_id__view_date": 0.06,
+            "unique_key_fct_buzz_events_brand_id__view_date": 0.007,
+            "unique_key_fct_share_of_attention_brand_id__view_date": 0.058,
+            "not_null_stg_wiki__pageviews_views": 5.644,
+            "assert_history_matches_the_lake": 9.722,
+            "relationships_stg_wiki__pageviews_brand_id__brand_id__ref_stg_brands_": 5.616,
+            "unique_key_stg_wiki__pageviews_brand_id__view_date": 5.536
+          }
+        },
+        "incremental": {
+          "wall": 1.47,
+          "nodes": {
+            "stg_brands": 0.021,
+            "stg_wiki__pageviews": 0.307,
+            "fct_brand_daily": 0.42,
+            "fct_share_of_attention": 0.058,
+            "fct_buzz_events": 0.123
+          }
+        }
+      }
+    },
+    {
+      "version": "after",
+      "brands": 1500,
+      "days": 730,
+      "measured_at": "2026-12-14T21:36:23+00:00",
+      "environment": {
+        "git_sha": "52a4099",
+        "git_dirty": true,
+        "platform": "macOS-27.0.1-arm64-arm-64bit",
+        "machine": "arm64",
+        "cpu_count": 10,
+        "python": "3.11.9",
+        "packages": {
+          "dbt-core": "1.11.17",
+          "dbt-duckdb": "1.11.1",
+          "dbt-bigquery": "1.11.3",
+          "dbt-snowflake": "1.11.6",
+          "duckdb": "1.1.3"
+        }
+      },
+      "phases": {
+        "full_refresh": {
+          "wall": 5.509,
+          "nodes": {
+            "stg_brands": 0.033,
+            "stg_wiki__pageviews": 0.203,
+            "fct_brand_daily": 4.105,
+            "fct_buzz_events": 0.188,
+            "fct_share_of_attention": 0.479
+          }
+        },
+        "tests": {
+          "wall": 13.018,
+          "nodes": {
+            "accepted_values_brands_category__sportswear__streaming__ai_assistants": 0.035,
+            "assert_active_brands_are_current": 0.046,
+            "assert_marts_match_the_registry": 0.051,
+            "assert_no_missing_days": 0.016,
+            "assert_shares_sum_to_one": 0.021,
+            "expression_is_true_fct_buzz_events_z_score_var_buzz_z_threshold_and_lift_1": 0.02,
+            "expression_is_true_fct_brand_daily_views__views_0": 0.023,
+            "expression_is_true_fct_share_of_attention_share_of_attention_is_null_or_share_of_attention_0_and_share_of_attention_1_": 0.019,
+            "not_null_brands_articles": 0.019,
+            "not_null_brands_brand_id": 0.019,
+            "not_null_fct_brand_daily__loaded_at": 0.017,
+            "not_null_fct_brand_daily_brand_id": 0.015,
+            "not_null_fct_brand_daily_category": 0.016,
+            "not_null_fct_brand_daily_view_date": 0.017,
+            "not_null_fct_brand_daily_views": 0.017,
+            "not_null_stg_wiki__pageviews__loaded_at": 3.447,
+            "not_null_stg_wiki__pageviews_brand_id": 6.34,
+            "not_null_stg_wiki__pageviews_view_date": 6.799,
+            "unique_brands_brand_id": 0.011,
+            "unique_key_fct_brand_daily_brand_id__view_date": 0.099,
+            "unique_key_fct_buzz_events_brand_id__view_date": 0.008,
+            "unique_key_fct_share_of_attention_brand_id__view_date": 0.081,
+            "not_null_stg_wiki__pageviews_views": 6.955,
+            "assert_history_matches_the_lake": 10.636,
+            "relationships_stg_wiki__pageviews_brand_id__brand_id__ref_stg_brands_": 5.203,
+            "unique_key_stg_wiki__pageviews_brand_id__view_date": 5.235
+          }
+        },
+        "incremental": {
+          "wall": 1.531,
+          "nodes": {
+            "stg_brands": 0.02,
+            "stg_wiki__pageviews": 0.268,
+            "fct_brand_daily": 0.431,
+            "fct_share_of_attention": 0.056,
+            "fct_buzz_events": 0.12
+          }
+        }
+      }
+    },
+    {
+      "version": "after",
+      "brands": 1500,
+      "days": 730,
+      "measured_at": "2026-12-14T21:38:06+00:00",
+      "environment": {
+        "git_sha": "52a4099",
+        "git_dirty": true,
+        "platform": "macOS-27.0.1-arm64-arm-64bit",
+        "machine": "arm64",
+        "cpu_count": 10,
+        "python": "3.11.9",
+        "packages": {
+          "dbt-core": "1.11.17",
+          "dbt-duckdb": "1.11.1",
+          "dbt-bigquery": "1.11.3",
+          "dbt-snowflake": "1.11.6",
+          "duckdb": "1.1.3"
+        }
+      },
+      "phases": {
+        "full_refresh": {
+          "wall": 6.425,
+          "nodes": {
+            "stg_brands": 0.037,
+            "stg_wiki__pageviews": 0.235,
+            "fct_brand_daily": 4.715,
+            "fct_buzz_events": 0.322,
+            "fct_share_of_attention": 0.677
+          }
+        },
+        "tests": {
+          "wall": 13.83,
+          "nodes": {
+            "accepted_values_brands_category__sportswear__streaming__ai_assistants": 0.04,
+            "assert_active_brands_are_current": 0.056,
+            "assert_marts_match_the_registry": 0.06,
+            "assert_no_missing_days": 0.028,
+            "assert_shares_sum_to_one": 0.027,
+            "expression_is_true_fct_brand_daily_views__views_0": 0.026,
+            "expression_is_true_fct_buzz_events_z_score_var_buzz_z_threshold_and_lift_1": 0.023,
+            "expression_is_true_fct_share_of_attention_share_of_attention_is_null_or_share_of_attention_0_and_share_of_attention_1_": 0.023,
+            "not_null_brands_articles": 0.022,
+            "not_null_brands_brand_id": 0.025,
+            "not_null_fct_brand_daily__loaded_at": 0.025,
+            "not_null_fct_brand_daily_brand_id": 0.025,
+            "not_null_fct_brand_daily_category": 0.03,
+            "not_null_fct_brand_daily_view_date": 0.024,
+            "not_null_fct_brand_daily_views": 0.024,
+            "not_null_stg_wiki__pageviews__loaded_at": 4.343,
+            "not_null_stg_wiki__pageviews_brand_id": 6.313,
+            "not_null_stg_wiki__pageviews_view_date": 6.48,
+            "unique_brands_brand_id": 0.014,
+            "unique_key_fct_brand_daily_brand_id__view_date": 0.127,
+            "unique_key_fct_buzz_events_brand_id__view_date": 0.01,
+            "unique_key_fct_share_of_attention_brand_id__view_date": 0.135,
+            "not_null_stg_wiki__pageviews_views": 6.154,
+            "assert_history_matches_the_lake": 11.2,
+            "relationships_stg_wiki__pageviews_brand_id__brand_id__ref_stg_brands_": 6.402,
+            "unique_key_stg_wiki__pageviews_brand_id__view_date": 6.182
+          }
+        },
+        "incremental": {
+          "wall": 1.578,
+          "nodes": {
+            "stg_brands": 0.023,
+            "stg_wiki__pageviews": 0.316,
+            "fct_brand_daily": 0.429,
+            "fct_share_of_attention": 0.091,
+            "fct_buzz_events": 0.154
+          }
+        }
+      }
+    },
+    {
+      "version": "after",
+      "brands": 500,
+      "days": 730,
+      "measured_at": "2026-12-14T21:32:01+00:00",
+      "environment": {
+        "git_sha": "52a4099",
+        "git_dirty": true,
+        "platform": "macOS-27.0.1-arm64-arm-64bit",
+        "machine": "arm64",
+        "cpu_count": 10,
+        "python": "3.11.9",
+        "packages": {
+          "dbt-core": "1.11.17",
+          "dbt-duckdb": "1.11.1",
+          "dbt-bigquery": "1.11.3",
+          "dbt-snowflake": "1.11.6",
+          "duckdb": "1.1.3"
+        }
+      },
+      "phases": {
+        "full_refresh": {
+          "wall": 3.192,
+          "nodes": {
+            "stg_brands": 0.032,
+            "stg_wiki__pageviews": 0.086,
+            "fct_brand_daily": 1.729,
+            "fct_buzz_events": 0.091,
+            "fct_share_of_attention": 0.222
+          }
+        },
+        "tests": {
+          "wall": 5.927,
+          "nodes": {
+            "accepted_values_brands_category__sportswear__streaming__ai_assistants": 0.035,
+            "assert_active_brands_are_current": 0.035,
+            "assert_marts_match_the_registry": 0.036,
+            "expression_is_true_fct_brand_daily_views__views_0": 0.014,
+            "assert_no_missing_days": 0.018,
+            "assert_shares_sum_to_one": 0.018,
+            "expression_is_true_fct_buzz_events_z_score_var_buzz_z_threshold_and_lift_1": 0.016,
+            "expression_is_true_fct_share_of_attention_share_of_attention_is_null_or_share_of_attention_0_and_share_of_attention_1_": 0.015,
+            "not_null_brands_articles": 0.015,
+            "not_null_brands_brand_id": 0.014,
+            "not_null_fct_brand_daily__loaded_at": 0.016,
+            "not_null_fct_brand_daily_brand_id": 0.016,
+            "not_null_fct_brand_daily_category": 0.015,
+            "not_null_fct_brand_daily_views": 0.016,
+            "not_null_fct_brand_daily_view_date": 0.017,
+            "not_null_stg_wiki__pageviews_brand_id": 2.256,
+            "not_null_stg_wiki__pageviews__loaded_at": 2.448,
+            "not_null_stg_wiki__pageviews_view_date": 3.026,
+            "unique_brands_brand_id": 0.017,
+            "unique_key_fct_brand_daily_brand_id__view_date": 0.049,
+            "unique_key_fct_buzz_events_brand_id__view_date": 0.007,
+            "assert_history_matches_the_lake": 3.233,
+            "unique_key_fct_share_of_attention_brand_id__view_date": 0.031,
+            "not_null_stg_wiki__pageviews_views": 1.438,
+            "relationships_stg_wiki__pageviews_brand_id__brand_id__ref_stg_brands_": 1.538,
+            "unique_key_stg_wiki__pageviews_brand_id__view_date": 1.076
+          }
+        },
+        "incremental": {
+          "wall": 2.168,
+          "nodes": {
+            "stg_brands": 0.019,
+            "stg_wiki__pageviews": 0.076,
+            "fct_brand_daily": 0.169,
+            "fct_share_of_attention": 0.036,
+            "fct_buzz_events": 0.071
+          }
+        }
+      }
+    },
+    {
+      "version": "after",
+      "brands": 500,
+      "days": 730,
+      "measured_at": "2026-12-14T21:32:39+00:00",
+      "environment": {
+        "git_sha": "52a4099",
+        "git_dirty": true,
+        "platform": "macOS-27.0.1-arm64-arm-64bit",
+        "machine": "arm64",
+        "cpu_count": 10,
+        "python": "3.11.9",
+        "packages": {
+          "dbt-core": "1.11.17",
+          "dbt-duckdb": "1.11.1",
+          "dbt-bigquery": "1.11.3",
+          "dbt-snowflake": "1.11.6",
+          "duckdb": "1.1.3"
+        }
+      },
+      "phases": {
+        "full_refresh": {
+          "wall": 2.345,
+          "nodes": {
+            "stg_brands": 0.031,
+            "stg_wiki__pageviews": 0.085,
+            "fct_brand_daily": 1.077,
+            "fct_buzz_events": 0.075,
+            "fct_share_of_attention": 0.229
+          }
+        },
+        "tests": {
+          "wall": 4.74,
+          "nodes": {
+            "accepted_values_brands_category__sportswear__streaming__ai_assistants": 0.031,
+            "assert_active_brands_are_current": 0.035,
+            "assert_marts_match_the_registry": 0.04,
+            "assert_no_missing_days": 0.02,
+            "assert_shares_sum_to_one": 0.014,
+            "expression_is_true_fct_brand_daily_views__views_0": 0.019,
+            "expression_is_true_fct_buzz_events_z_score_var_buzz_z_threshold_and_lift_1": 0.017,
+            "expression_is_true_fct_share_of_attention_share_of_attention_is_null_or_share_of_attention_0_and_share_of_attention_1_": 0.015,
+            "not_null_brands_articles": 0.016,
+            "not_null_brands_brand_id": 0.016,
+            "not_null_fct_brand_daily__loaded_at": 0.016,
+            "not_null_fct_brand_daily_brand_id": 0.014,
+            "not_null_fct_brand_daily_category": 0.016,
+            "not_null_fct_brand_daily_view_date": 0.016,
+            "not_null_fct_brand_daily_views": 0.014,
+            "not_null_stg_wiki__pageviews_brand_id": 2.093,
+            "not_null_stg_wiki__pageviews_view_date": 2.288,
+            "not_null_stg_wiki__pageviews__loaded_at": 2.768,
+            "unique_brands_brand_id": 0.007,
+            "unique_key_fct_brand_daily_brand_id__view_date": 0.03,
+            "unique_key_fct_buzz_events_brand_id__view_date": 0.008,
+            "unique_key_fct_share_of_attention_brand_id__view_date": 0.029,
+            "assert_history_matches_the_lake": 3.111,
+            "not_null_stg_wiki__pageviews_views": 1.35,
+            "relationships_stg_wiki__pageviews_brand_id__brand_id__ref_stg_brands_": 1.321,
+            "unique_key_stg_wiki__pageviews_brand_id__view_date": 1.012
+          }
+        },
+        "incremental": {
+          "wall": 3.346,
+          "nodes": {
+            "stg_brands": 0.019,
+            "stg_wiki__pageviews": 0.075,
+            "fct_brand_daily": 0.139,
+            "fct_share_of_attention": 0.036,
+            "fct_buzz_events": 0.068
+          }
+        }
+      }
+    },
+    {
+      "version": "after",
+      "brands": 500,
+      "days": 730,
+      "measured_at": "2026-12-14T21:33:14+00:00",
+      "environment": {
+        "git_sha": "52a4099",
+        "git_dirty": true,
+        "platform": "macOS-27.0.1-arm64-arm-64bit",
+        "machine": "arm64",
+        "cpu_count": 10,
+        "python": "3.11.9",
+        "packages": {
+          "dbt-core": "1.11.17",
+          "dbt-duckdb": "1.11.1",
+          "dbt-bigquery": "1.11.3",
+          "dbt-snowflake": "1.11.6",
+          "duckdb": "1.1.3"
+        }
+      },
+      "phases": {
+        "full_refresh": {
+          "wall": 2.702,
+          "nodes": {
+            "stg_brands": 0.031,
+            "stg_wiki__pageviews": 0.085,
+            "fct_brand_daily": 1.651,
+            "fct_buzz_events": 0.085,
+            "fct_share_of_attention": 0.235
+          }
+        },
+        "tests": {
+          "wall": 4.701,
+          "nodes": {
+            "accepted_values_brands_category__sportswear__streaming__ai_assistants": 0.033,
+            "assert_active_brands_are_current": 0.039,
+            "assert_marts_match_the_registry": 0.042,
+            "assert_no_missing_days": 0.012,
+            "assert_shares_sum_to_one": 0.017,
+            "expression_is_true_fct_brand_daily_views__views_0": 0.015,
+            "expression_is_true_fct_buzz_events_z_score_var_buzz_z_threshold_and_lift_1": 0.015,
+            "expression_is_true_fct_share_of_attention_share_of_attention_is_null_or_share_of_attention_0_and_share_of_attention_1_": 0.017,
+            "not_null_brands_articles": 0.015,
+            "not_null_brands_brand_id": 0.014,
+            "not_null_fct_brand_daily__loaded_at": 0.015,
+            "not_null_fct_brand_daily_category": 0.015,
+            "not_null_fct_brand_daily_brand_id": 0.016,
+            "not_null_fct_brand_daily_view_date": 0.015,
+            "not_null_fct_brand_daily_views": 0.011,
+            "not_null_stg_wiki__pageviews_brand_id": 2.133,
+            "not_null_stg_wiki__pageviews__loaded_at": 2.288,
+            "not_null_stg_wiki__pageviews_view_date": 2.83,
+            "unique_brands_brand_id": 0.008,
+            "unique_key_fct_brand_daily_brand_id__view_date": 0.026,
+            "unique_key_fct_buzz_events_brand_id__view_date": 0.006,
+            "unique_key_fct_share_of_attention_brand_id__view_date": 0.024,
+            "assert_history_matches_the_lake": 3.163,
+            "not_null_stg_wiki__pageviews_views": 1.364,
+            "relationships_stg_wiki__pageviews_brand_id__brand_id__ref_stg_brands_": 1.386,
+            "unique_key_stg_wiki__pageviews_brand_id__view_date": 1.008
+          }
+        },
+        "incremental": {
+          "wall": 0.979,
+          "nodes": {
+            "stg_brands": 0.02,
+            "stg_wiki__pageviews": 0.075,
+            "fct_brand_daily": 0.165,
+            "fct_share_of_attention": 0.037,
+            "fct_buzz_events": 0.069
+          }
+        }
+      }
+    }
+  ]
+}

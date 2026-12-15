@@ -14,8 +14,13 @@ variable "bq_location" {
 }
 
 variable "image_tag" {
-  type    = string
-  default = "latest"
+  description = "Immutable image tag, e.g. the git commit: `latest` would not roll out a new build, because the job spec would not change"
+  type        = string
+
+  validation {
+    condition     = var.image_tag != "latest" && length(var.image_tag) > 0
+    error_message = "Pass an immutable tag such as the commit SHA, not latest."
+  }
 }
 
 variable "alert_email" {
@@ -34,4 +39,24 @@ variable "retry_schedule" {
   description = "Second run of the same window: ingestion is idempotent, so it only fills what the morning skipped"
   type        = string
   default     = "0 10 * * *"
+}
+
+variable "labels" {
+  description = "Added to every resource that supports labels, for cost attribution in the billing export"
+  type        = map(string)
+  default = {
+    app        = "brand-pulse"
+    managed_by = "terraform"
+  }
+}
+
+variable "billing_account_id" {
+  description = "Billing account for the optional budget alert (XXXXXX-XXXXXX-XXXXXX); empty = no budget"
+  type        = string
+  default     = ""
+}
+
+variable "monthly_budget_usd" {
+  type    = number
+  default = 10
 }

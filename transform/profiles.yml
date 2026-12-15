@@ -1,16 +1,37 @@
+# One output per warehouse; DBT_TARGET picks it (duckdb by default, no credentials needed).
+# No secrets live here: every credential comes from the environment, and the defaults only
+# let `dbt parse` and `dbt compile --no-introspect` run without them (see Makefile sql-check).
 brand_pulse:
-  target: "{{ env_var('DBT_TARGET', 'dev') }}"
+  target: "{{ env_var('DBT_TARGET', 'duckdb') }}"
   outputs:
-    dev:
+    duckdb:
       type: duckdb
       path: "{{ env_var('PULSE_DUCKDB_PATH', '../data/warehouse.duckdb') }}"
       schema: silver
       threads: 4
-    prod:
+
+    bigquery:
       type: bigquery
-      method: oauth   # the Cloud Run job's service account, through ADC
+      method: oauth   # ADC: the Cloud Run job's service account, or `gcloud auth application-default login`
       project: "{{ env_var('GCP_PROJECT', 'unset') }}"
       dataset: silver
-      location: US
+      location: "{{ env_var('PULSE_BQ_LOCATION', 'US') }}"
       threads: 8
       job_execution_timeout_seconds: 600
+      # Hard cap per query: a runaway scan fails instead of being billed (1 GB by default)
+      maximum_bytes_billed: "{{ env_var('PULSE_BQ_MAX_BYTES_BILLED', '1000000000') | as_number }}"
+
+    snowflake:
+      type: snowflake
+      account: "{{ env_var('SNOWFLAKE_ACCOUNT', 'unset') }}"   # <orgname>-<account_name>
+      user: "{{ env_var('SNOWFLAKE_USER', 'unset') }}"
+      # Key-pair authentication: the key file stays outside the repository
+      private_key_path: "{{ env_var('SNOWFLAKE_PRIVATE_KEY_PATH', '') }}"
+      private_key_passphrase: "{{ env_var('SNOWFLAKE_PRIVATE_KEY_PASSPHRASE', '') }}"
+      role: "{{ env_var('SNOWFLAKE_ROLE', 'BRAND_PULSE_TRANSFORMER') }}"
+      warehouse: "{{ env_var('SNOWFLAKE_WAREHOUSE', 'BRAND_PULSE_WH') }}"
+      database: "{{ env_var('SNOWFLAKE_DATABASE', 'BRAND_PULSE') }}"
+      schema: silver
+      threads: 4
+      query_tag: brand_pulse
+      client_session_keep_alive: false

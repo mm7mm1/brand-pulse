@@ -1,0 +1,200 @@
+{
+  "measured": true,
+  "measured_at": "2026-12-14T20:08:11+00:00",
+  "warehouse": "duckdb",
+  "dataset": {
+    "brands": 15,
+    "days": 365,
+    "end": "2026-11-30",
+    "rows_in_lake": 5925,
+    "lake_bytes": 606485
+  },
+  "repeats": 5,
+  "environment": {
+    "git_sha": "d2fd590",
+    "platform": "macOS-27.0.1-arm64-arm-64bit",
+    "machine": "arm64",
+    "cpu_count": 10,
+    "python": "3.11.9",
+    "packages": {
+      "dbt-core": "1.11.17",
+      "dbt-duckdb": "1.11.1",
+      "dbt-bigquery": "1.11.3",
+      "dbt-snowflake": "1.11.6",
+      "duckdb": "1.1.3"
+    }
+  },
+  "prices": null,
+  "peak_rss_mb": 306.34375,
+  "phases": [
+    {
+      "name": "seed",
+      "wall_seconds": [
+        1.82662083300238
+      ],
+      "cpu_seconds": 1.2006169999999998,
+      "bytes_scanned": null,
+      "bytes_billed": null,
+      "warehouse_seconds": 0.037140846252441406,
+      "estimated_usd": null,
+      "notes": "",
+      "runs": 1,
+      "first_seconds": 1.82662083300238,
+      "median_seconds": 1.82662083300238,
+      "min_seconds": 1.82662083300238,
+      "max_seconds": 1.82662083300238
+    },
+    {
+      "name": "full_refresh",
+      "wall_seconds": [
+        0.9660183329979191
+      ],
+      "cpu_seconds": 0.47337799999999985,
+      "bytes_scanned": null,
+      "bytes_billed": null,
+      "warehouse_seconds": 0.20735979080200195,
+      "estimated_usd": null,
+      "notes": "",
+      "runs": 1,
+      "first_seconds": 0.9660183329979191,
+      "median_seconds": 0.9660183329979191,
+      "min_seconds": 0.9660183329979191,
+      "max_seconds": 0.9660183329979191
+    },
+    {
+      "name": "tests",
+      "wall_seconds": [
+        0.9501237499935087
+      ],
+      "cpu_seconds": 0.62141,
+      "bytes_scanned": null,
+      "bytes_billed": null,
+      "warehouse_seconds": 0.8546979427337646,
+      "estimated_usd": null,
+      "notes": "",
+      "runs": 1,
+      "first_seconds": 0.9501237499935087,
+      "median_seconds": 0.9501237499935087,
+      "min_seconds": 0.9501237499935087,
+      "max_seconds": 0.9501237499935087
+    },
+    {
+      "name": "incremental",
+      "wall_seconds": [
+        0.8130864999984624
+      ],
+      "cpu_seconds": 0.4522569999999999,
+      "bytes_scanned": null,
+      "bytes_billed": null,
+      "warehouse_seconds": 0.1772463321685791,
+      "estimated_usd": null,
+      "notes": "",
+      "runs": 1,
+      "first_seconds": 0.8130864999984624,
+      "median_seconds": 0.8130864999984624,
+      "min_seconds": 0.8130864999984624,
+      "max_seconds": 0.8130864999984624
+    },
+    {
+      "name": "query:top_share_last_30_days",
+      "wall_seconds": [
+        0.0020971670019207522,
+        0.0005827089917147532,
+        0.0004580000095302239,
+        0.0006025829934515059,
+        0.000458249996881932
+      ],
+      "cpu_seconds": null,
+      "bytes_scanned": null,
+      "bytes_billed": null,
+      "warehouse_seconds": null,
+      "estimated_usd": null,
+      "notes": "first run reads cold OS caches; later runs are warm",
+      "runs": 5,
+      "first_seconds": 0.0020971670019207522,
+      "median_seconds": 0.0005827089917147532,
+      "min_seconds": 0.0004580000095302239,
+      "max_seconds": 0.0020971670019207522
+    },
+    {
+      "name": "query:monthly_views_by_category",
+      "wall_seconds": [
+        0.0017566250025993213,
+        0.0006384579901350662,
+        0.0006367500027408823,
+        0.0006363749998854473,
+        0.0005792909942101687
+      ],
+      "cpu_seconds": null,
+      "bytes_scanned": null,
+      "bytes_billed": null,
+      "warehouse_seconds": null,
+      "estimated_usd": null,
+      "notes": "first run reads cold OS caches; later runs are warm",
+      "runs": 5,
+      "first_seconds": 0.0017566250025993213,
+      "median_seconds": 0.0006367500027408823,
+      "min_seconds": 0.0005792909942101687,
+      "max_seconds": 0.0017566250025993213
+    },
+    {
+      "name": "query:buzz_events_per_brand",
+      "wall_seconds": [
+        0.0006295839993981645,
+        0.0003688750002766028,
+        0.0003112499980488792,
+        0.00032204200397245586,
+        0.0003081250033574179
+      ],
+      "cpu_seconds": null,
+      "bytes_scanned": null,
+      "bytes_billed": null,
+      "warehouse_seconds": null,
+      "estimated_usd": null,
+      "notes": "first run reads cold OS caches; later runs are warm",
+      "runs": 5,
+      "first_seconds": 0.0006295839993981645,
+      "median_seconds": 0.00032204200397245586,
+      "min_seconds": 0.0003081250033574179,
+      "max_seconds": 0.0006295839993981645
+    },
+    {
+      "name": "query:latest_week_over_week",
+      "wall_seconds": [
+        0.00042479099647607654,
+        0.0002917079982580617,
+        0.00028045799990650266,
+        0.00026620799326337874,
+        0.0002650840033311397
+      ],
+      "cpu_seconds": null,
+      "bytes_scanned": null,
+      "bytes_billed": null,
+      "warehouse_seconds": null,
+      "estimated_usd": null,
+      "notes": "first run reads cold OS caches; later runs are warm",
+      "runs": 5,
+      "first_seconds": 0.00042479099647607654,
+      "median_seconds": 0.00028045799990650266,
+      "min_seconds": 0.0002650840033311397,
+      "max_seconds": 0.00042479099647607654
+    },
+    {
+      "name": "reconcile_self",
+      "wall_seconds": [
+        0.17701479198876768
+      ],
+      "cpu_seconds": 0.8222510000000001,
+      "bytes_scanned": null,
+      "bytes_billed": null,
+      "warehouse_seconds": null,
+      "estimated_usd": null,
+      "notes": "all reconciled tables pulled twice and compared locally",
+      "runs": 1,
+      "first_seconds": 0.17701479198876768,
+      "median_seconds": 0.17701479198876768,
+      "min_seconds": 0.17701479198876768,
+      "max_seconds": 0.17701479198876768
+    }
+  ]
+}
