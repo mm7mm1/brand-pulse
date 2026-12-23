@@ -1,4 +1,7 @@
+import json
+import threading
 from datetime import date
+from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
 
@@ -112,3 +115,52 @@ def test_unparseable_retry_after_backs_off_instead_of_failing():
     session = ScriptedSession(FakeResponse(429, headers={"Retry-After": "soon"}), ok)
     client(session, sleeps).daily_views("en.wikipedia", "X", date(2026, 11, 1), date(2026, 11, 1))
     assert sleeps == [1]
+
+
+@pytest.fixture
+def cut_off_server(monkeypatch):
+    """A real server that closes the connection in the middle of its first `cuts` answers.
+    With a length announced requests sees a broken transfer, without one invalid JSON."""
+    body = json.dumps({"items": [{"timestamp": "2026110100", "views": 5}]}).encode()
+
+    class Handler(BaseHTTPRequestHandler):
+        cuts, requests, announce_length = 0, 0, True
+
+        def do_GET(self):
+            Handler.requests += 1
+            cut = Handler.requests <= Handler.cuts
+            self.send_response(200)
+            if Handler.announce_length:
+                self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body[:20] if cut else body)
+
+        def log_message(self, *args):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    monkeypatch.setattr("pulse.wiki.API", f"http://127.0.0.1:{server.server_port}")
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    yield Handler
+    server.shutdown()
+    server.server_close()
+
+
+@pytest.mark.parametrize("announce_length", [True, False])
+def test_a_response_cut_off_mid_body_is_retried(cut_off_server, announce_length):
+    cut_off_server.cuts, cut_off_server.announce_length = 1, announce_length
+    sleeps = []
+    items = WikiClient(sleep=sleeps.append, backoff_seconds=1).daily_views(
+        "en.wikipedia", "X", date(2026, 11, 1), date(2026, 11, 1)
+    )
+    assert items == [{"timestamp": "2026110100", "views": 5}] and sleeps == [1]
+
+
+def test_a_response_that_stays_cut_off_fails_the_brand_not_the_run(cut_off_server):
+    cut_off_server.cuts = 99
+    with pytest.raises(SourceError) as err:  # what ingest skips a brand on
+        WikiClient(sleep=lambda s: None).daily_views(
+            "en.wikipedia", "X", date(2026, 11, 1), date(2026, 11, 1)
+        )
+    assert err.value.status == "network" and cut_off_server.requests == 4

@@ -75,13 +75,15 @@ class WikiClient:
             self.limiter.wait()
             try:
                 resp = self.session.get(url, timeout=30)
-            except (requests.ConnectionError, requests.Timeout) as exc:
+                if resp.status_code == 200:
+                    return resp.json()["items"]
+            except requests.RequestException as exc:
+                # Not only refused or timed-out connections: a body cut off mid-transfer is a
+                # ChunkedEncodingError, or invalid JSON when the server sent no length
                 if attempt == self.max_attempts:
                     raise SourceError("network", str(exc)) from exc
                 self._pause(attempt, None, f"network error: {exc}")
                 continue
-            if resp.status_code == 200:
-                return resp.json()["items"]
             if resp.status_code == 404:
                 # 404 means a wrong title or a range with no traffic - retrying will not help
                 raise SourceError(404, f"no pageviews for {project}/{article}")
