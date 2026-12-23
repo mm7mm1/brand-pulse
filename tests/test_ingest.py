@@ -205,6 +205,17 @@ def test_a_day_only_a_former_title_returned_is_not_the_brands_day(tmp_path):
     assert max(nike_days(lake)) == date(2026, 11, 2)
 
 
+def test_a_month_before_a_rename_keeps_the_days_of_the_former_title(tmp_path):
+    # In September the current title was a redirect that got its last hit on the 18th
+    lake = Lake(str(tmp_path))
+    brand = Brand("nike", "Nike", "sportswear", "en.wikipedia", "New_title|Old_title")
+    client = UntilClient(date(2026, 9, 18), {"New_title"})
+    for _ in range(2):  # an empty lake, then one that already holds the month
+        summary = run([brand], client, lake, date(2026, 9, 1), date(2026, 9, 30), now=NOW)
+        assert not summary.failed
+        assert len(nike_days(lake, date(2026, 9, 1))) == 30
+
+
 class NewArticleClient(FakeClient):
     """An article created on `born`: the API has no rows before it."""
 

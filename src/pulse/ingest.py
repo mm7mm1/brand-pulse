@@ -23,6 +23,8 @@ from pulse.lake import PAGEVIEWS_SCHEMA, Lake
 from pulse.wiki import SourceError
 
 DATASET = "pageviews"
+# A day this recent may not be published yet for every title
+PUBLISH_LAG_DAYS = 3
 log = logging.getLogger(__name__)
 
 
@@ -115,9 +117,12 @@ def run(
                 if not views:
                     raise ValueError(f"empty response for {brand.brand_id}")
                 last_day = max(views)
-        # The current title decides where the series ends: a later day that only a former
-        # title returned would pass a trickle of redirect hits off as the whole brand
-        views = {day: count for day, count in views.items() if day <= last_day}
+        # A recent day that only a former title returned is not the brand's day: the current
+        # title is not published yet, and a trickle of redirect hits would pass for the whole
+        # brand. Older days are settled, and before a rename the former title has the traffic
+        settled = loaded_at.date() - timedelta(days=PUBLISH_LAG_DAYS)
+        views = {day: n for day, n in views.items() if day <= last_day or day < settled}
+        last_day = max(views)
         paths = [lake.slice_path(DATASET, month, brand.brand_id) for month in months]
         in_lake = max((held for p in paths if (held := lake.last_day(p))), default=None)
         if in_lake and last_day < in_lake:

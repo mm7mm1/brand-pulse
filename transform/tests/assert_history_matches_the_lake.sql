@@ -5,8 +5,8 @@
 -- Not covered: a brand removed from the registry. Its files are still in the lake, so the
 -- relationships test on staging fails first, and a --full-refresh does not help: retire a
 -- brand with is_active = false instead (docs/decisions.md, 5).
-{#- It reads the whole lake, which on DuckDB opens every file: the one part of a daily
-    build that grows with history. Tagged so a large deployment can run it weekly with
+{#- It reads the whole lake, which on DuckDB opens every file, so its time grows with
+    history. Tagged so a large deployment can run it weekly with
     `dbt build --exclude tag:full_lake_scan` (docs/benchmarks.md). -#}
 {{ config(tags=['full_lake_scan']) }}
 with lake as (

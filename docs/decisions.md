@@ -67,8 +67,9 @@ check first and skips such a brand like any failed one, with an ERROR naming it,
 Cloud pipeline, which has no separate check, raises its alert instead of loading a trickle.
 
 **Cost.** A rename on Wikipedia fails the refresh, and the snapshot keeps the previous day until
-someone updates the registry row; on Google Cloud the brand's category has no new shares until
-then. If the check itself cannot run, ingestion logs an ERROR and goes on unverified.
+someone updates the registry row; on Google Cloud the brand's category has no new shares, and
+once the brand is more than 3 days behind the build fails, so no category gets new data until the
+row is fixed and the image redeployed. If the check itself cannot run, ingestion logs an ERROR and goes on unverified.
 
 ## 5. The registry is the dbt seed, read by ingestion too
 
@@ -227,7 +228,8 @@ cannot prune folders with a bound computed in a subquery.
 **Decision.** `fct_brand_daily` adds a literal month bound, read from the table at run
 time, so DuckDB opens only the window's folders. `fct_share_of_attention` becomes incremental
 by day: it rewrites the lookback window and reads 13 days before it, the furthest back its
-window functions look. `fct_buzz_events` stays a table: it is sparse (only days with an
+window functions look, plus each brand's first day from the whole daily mart, to tell a missing
+brand from one that had not started. `fct_buzz_events` stays a table: it is sparse (only days with an
 event), so replacing the days present in new data would leave a stale event on a day that
 no longer has one; it takes 0.07-0.12 s a run. Two tests fail the build when history
 the incremental runs cannot see has changed (a backfill, an old correction, a registry
