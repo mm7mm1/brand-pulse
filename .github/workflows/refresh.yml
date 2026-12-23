@@ -27,7 +27,8 @@ jobs:
       - run: pip install -e ".[transform,dashboard]"
 
       # The runner has no lake: ingestion is idempotent and a year is 18 API calls,
-      # so it is simply rebuilt. --strict: a skipped brand fails the run
+      # so it is simply rebuilt. --strict: a skipped brand fails the run, and so does one
+      # whose latest day is not published yet
       - name: Ingest the last 365 days
         run: pulse ingest --start "$(date -u -d '365 days ago' +%F)" --strict
 

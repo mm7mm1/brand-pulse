@@ -10,16 +10,21 @@ pulse bench --warehouse duckdb [--brands --days ...]   measured benchmark run
 from __future__ import annotations
 
 import argparse
+import logging
 import os
 import sys
 from datetime import UTC, date, datetime
 from pathlib import Path
+
+import requests
 
 from pulse import config
 from pulse.ingest import default_window, run
 from pulse.lake import Lake
 from pulse.logs import setup_logging
 from pulse.wiki import RateLimiter, WikiClient, find_redirects
+
+log = logging.getLogger(__name__)
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -31,7 +36,9 @@ def main(argv: list[str] | None = None) -> None:
     ingest.add_argument("--end", type=date.fromisoformat)
     ingest.add_argument("--brand", action="append", help="limit to brand_id (repeatable)")
     ingest.add_argument(
-        "--strict", action="store_true", help="exit non-zero if any brand was skipped"
+        "--strict",
+        action="store_true",
+        help="exit non-zero if any brand was skipped or misses the latest day",
     )
 
     sub.add_parser("check-registry", help="fail if a registry title is a Wikipedia redirect")
@@ -117,12 +124,40 @@ def ingest_cmd(parser: argparse.ArgumentParser, args: argparse.Namespace) -> Non
     start, end = default_window(datetime.now(UTC).date(), config.LOOKBACK_DAYS)
     start, end = args.start or start, args.end or end
 
+    renamed = renamed_brands(brands)
+    brands = [b for b in brands if b.brand_id not in renamed]
+    if not brands:
+        raise SystemExit(f"nothing to ingest, brand registry: {'; '.join(renamed.values())}")
     client = WikiClient(limiter=RateLimiter(config.REQUESTS_PER_MINUTE))
     summary = run(brands, client, Lake(config.LAKE_URI), start, end, config.MAX_WORKERS)
-    if args.strict and summary.failed:
-        # A publishing run must not ship a year with a brand missing; the daily run
-        # instead keeps going and lets the retry schedule fill the gap
-        raise SystemExit(f"--strict: skipped {summary.describe_failures()}")
+    if args.strict:
+        # A publishing run must not ship a year with a brand missing or a day short; the
+        # daily run instead keeps going and lets the retry schedule fill the gap
+        problems = list(renamed.values())
+        if summary.failed:
+            problems.append(f"skipped {summary.describe_failures()}")
+        if summary.behind():
+            problems.append(f"latest day missing: {summary.describe_behind()}")
+        if problems:
+            raise SystemExit(f"--strict: {'; '.join(problems)}")
+
+
+def renamed_brands(brands: list[config.Brand]) -> dict[str, str]:
+    """Brands to leave out of a run because their registry titles are out of date.
+
+    A renamed title keeps answering 200 with only its redirect hits, and writing them would
+    publish a trickle as the brand's attention. So the brand is skipped like any failed one -
+    its files stay - and the ERROR names it, which is what the alert policy fires on.
+    """
+    try:
+        problems = registry_problems(brands)
+    except (requests.RequestException, KeyError) as exc:
+        # The check is a second API: its outage must not stop the day's data, only be seen
+        log.error("registry check did not run, titles not verified: %s", exc)
+        return {}
+    for problem in problems.values():
+        log.error("brand registry: %s - skipped, its previous files kept", problem)
+    return problems
 
 
 def load_snowflake(lake: str) -> None:
@@ -203,26 +238,33 @@ def bench_cmd(args: argparse.Namespace) -> None:
     sys.stdout.write(to_markdown(result))
 
 
-def check_registry(brands: list[config.Brand]) -> None:
-    """The current title must be a real article and every former title must redirect to
-    it - otherwise a rename silently cuts a brand's views to a trickle."""
+def registry_problems(brands: list[config.Brand]) -> dict[str, str]:
+    """Per brand, what is wrong with its titles. The current title must be a real article
+    and every former title must redirect to it - otherwise a rename silently cuts a brand's
+    views to a trickle."""
     by_project: dict[str, list[config.Brand]] = {}
     for b in brands:
         by_project.setdefault(b.wiki_project, []).append(b)
-    problems = []
+    problems = {}
     for project, group in by_project.items():
         redirects = find_redirects([t for b in group for t in b.titles], project)
         for b in group:
             current, *former = b.titles
-            if current in redirects:
-                problems.append(f"{b.brand_id}: {current} redirects to {redirects[current]}")
-            problems += [
-                f"{b.brand_id}: former title {t} does not redirect to {current}"
+            found = [
+                f"former title {t} does not redirect to {current}"
                 for t in former
                 if redirects.get(t) != current
             ]
-    if problems:
-        raise SystemExit("brand registry: " + "; ".join(problems))
+            if current in redirects:
+                found.insert(0, f"{current} redirects to {redirects[current]}")
+            if found:
+                problems[b.brand_id] = f"{b.brand_id}: {', '.join(found)}"
+    return problems
+
+
+def check_registry(brands: list[config.Brand]) -> None:
+    if problems := registry_problems(brands):
+        raise SystemExit("brand registry: " + "; ".join(problems.values()))
     print(f"registry ok: {len(brands)} brands, current titles canonical, former ones redirect")
 
 
