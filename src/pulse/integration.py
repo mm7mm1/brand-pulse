@@ -12,14 +12,15 @@ target, and the two must agree - in full and in hierarchical reconciliation - af
     correction     the source restates its last days; load, dbt build (incremental): parity,
                    and the target's profiles change on exactly the restated days
     repeat         load and build again with no new data: parity, profiles unchanged
-    failure        a dbt build that fails at its first mart (an invalid variable) leaves the marts
-                   unchanged; on Snowflake also a load that fails before COMMIT leaves
+    failure        a dbt build that fails at its first mart (an impossible lookback) leaves the
+                   marts unchanged; on Snowflake also a load that fails before COMMIT leaves
                    bronze unchanged; on BigQuery also a build refused by maximum_bytes_billed
     recovery       the next normal load and build: parity again
 
 The target must be an isolated development database or project: the run drops what it
 built when it ends (also after a failure, unless --keep), so it refuses to start unless
-PULSE_INTEGRATION_CONFIRM names the target - the Snowflake database or the GCP project.
+PULSE_INTEGRATION_CONFIRM names the target - the Snowflake database, the GCP project, or the
+path given as duckdb:<path> when that file already exists.
 """
 
 from __future__ import annotations
@@ -52,13 +53,26 @@ from pulse.reconcile import (
     _profiles,
     reconcile,
 )
-from pulse.warehouses import DuckDBSession, Session, open_session
+from pulse.warehouses import (
+    DuckDBSession,
+    Session,
+    confirm_target,
+    open_session,
+    target_identity,
+)
 
 log = logging.getLogger(__name__)
 
 BRANDS, DAYS, END = 12, 60, date(2026, 11, 30)
 Profile = dict[int, dict[str, Any]]
 MARTS = [s for s in SPECS if s.schema == "gold"]
+# A lookback no date can hold: a number, so the project still parses and the first mart is
+# what fails. The staging test that uses the variable too would fail before it
+BROKEN_BUILD = [
+    "--vars", '{"lookback_days": 1000000000000}',
+    "--exclude", "assert_active_brands_are_current",
+]  # fmt: skip
+FIRST_MART_ERROR = "ERROR creating sql incremental model gold.fct_brand_daily"
 BQ_TYPES = {"string": "STRING", "date32[day]": "DATE", "int64": "INT64"}
 
 
@@ -78,12 +92,13 @@ class Target:
         self.kind, _, location = spec.partition(":")
         self.run_id = uuid.uuid4().hex[:8]
         if self.kind == "duckdb":
-            self.path = Path(location) if location else workdir / "target.duckdb"
-            self.identity = str(self.path)
+            # Absolute: dbt runs from its own project directory
+            self.path = Path(location).resolve() if location else workdir / "target.duckdb"
+            self.identity = target_identity(spec)
         elif self.kind == "snowflake":
-            self.identity = os.environ.get("SNOWFLAKE_DATABASE", "BRAND_PULSE")
+            self.identity = target_identity(spec)
         elif self.kind == "bigquery":
-            self.identity = location or os.environ.get("GCP_PROJECT", "")
+            self.identity = target_identity(spec)
             gcs = os.environ.get("PULSE_INTEGRATION_GCS", "")
             if not gcs.startswith("gs://"):
                 raise RuntimeError(
@@ -94,12 +109,9 @@ class Target:
             raise ValueError(f"unknown warehouse {spec!r}: duckdb, snowflake or bigquery:<project>")
 
     def guard(self) -> None:
-        if self.kind != "duckdb" and os.environ.get("PULSE_INTEGRATION_CONFIRM") != self.identity:
-            raise RuntimeError(
-                f"refusing to build in and then drop from {self.kind} {self.identity!r}: set "
-                f"PULSE_INTEGRATION_CONFIRM={self.identity} if it is an isolated development "
-                "target"
-            )
+        # A DuckDB file the run creates itself is its own; one that exists is somebody's
+        if self.kind != "duckdb" or self.path.exists():
+            confirm_target(self.kind, self.identity, "build in and then drop from")
 
     def dbt_env(self) -> dict[str, str]:
         env = {"DBT_TARGET": self.kind}
@@ -345,10 +357,12 @@ class Integration:
                 ("dbt build refused by maximum_bytes_billed", {"PULSE_BQ_MAX_BYTES_BILLED": "1"})
             )
         for label, env in broken:
-            args = ["--vars", '{"lookback_days": "invalid"}'] if not env else []
+            args = [] if env else BROKEN_BUILD
             result = self.dbt({**self.target.dbt_env(), **env}, "build", *args)
             if result.returncode == 0:
                 raise RuntimeError(f"{label}: expected a failure, the build passed")
+            if not env and FIRST_MART_ERROR not in result.stdout:
+                raise RuntimeError(f"{label}: it failed elsewhere:\n{result.stdout[-3000:]}")
             if changed := self.changed(before, self.profiles(MARTS)):
                 raise RuntimeError(f"{label}: the failed build changed the marts: {changed[:10]}")
             detail.append(f"{label}: failed, marts unchanged")

@@ -9,8 +9,11 @@ is null, never estimated from another engine. Costs are estimates derived from m
 bytes (BigQuery on-demand) or measured execution time (Snowflake credits), with the prices
 passed in, and are labelled as such.
 
-Cloud warehouses are billable, so they run only with --allow-cloud. The dataset is synthetic
-and deterministic: the same --brands, --days and --end give the same rows on every machine.
+Cloud warehouses are billable, so they run only with --allow-cloud. The run replaces bronze,
+the registry and the marts of its target with synthetic data and does not put them back, so a
+cloud target also has to be named in PULSE_INTEGRATION_CONFIRM, as for `pulse integration`.
+The dataset is deterministic: the same --brands, --days and --end give the same rows on every
+machine.
 """
 
 from __future__ import annotations
@@ -39,7 +42,15 @@ from pulse.ingest import run as ingest
 from pulse.lake import Lake
 from pulse.reconcile import Options, reconcile
 from pulse.synthetic import SyntheticClient, synthetic_brands, write_registry
-from pulse.warehouses import DuckDBSession, QueryStats, Session, open_session
+from pulse.warehouses import (
+    DuckDBSession,
+    QueryStats,
+    Session,
+    SnowflakeSession,
+    confirm_target,
+    open_session,
+    target_identity,
+)
 
 CLOUD = ("bigquery", "snowflake")
 LOOKBACK_DAYS = 3
@@ -146,6 +157,9 @@ class Bench:
                 "PULSE_LAKE_URI": self.lake_uri,
             }
         )
+        if self.kind == "bigquery":
+            # dbt takes the project from the environment: it must be the confirmed one
+            os.environ["GCP_PROJECT"] = target_identity(self.warehouse)
         self.ingest(self.end - timedelta(days=self.days), self.end - timedelta(days=1), version=0)
 
     def ingest(self, start: date, end: date, version: int) -> None:
@@ -162,7 +176,9 @@ class Bench:
             start,
             end,
             max_workers=8,
-            now=datetime(self.end.year, self.end.month, self.end.day, tzinfo=UTC),
+            # The clock moves with every version, as _loaded_at does between real runs
+            now=datetime(self.end.year, self.end.month, self.end.day, tzinfo=UTC)
+            + timedelta(hours=version),
         )
         self.rows = max(self.rows, summary.rows)
 
@@ -173,10 +189,15 @@ class Bench:
         from pulse.warehouses import snowflake_connection
 
         con = snowflake_connection(os.environ.get("SNOWFLAKE_LOADER_ROLE", "BRAND_PULSE_LOADER"))
+        query_ids: list[str] = []
         try:
-            self.timed(phase, lambda: snowflake_load.load(con, self.lake_uri))
+            timed = self.timed(
+                phase,
+                lambda: query_ids.extend(snowflake_load.load(con, self.lake_uri).query_ids),
+            )
         finally:
             con.close()
+        self.snowflake_history(timed, query_ids)
 
     # -- measurement -------------------------------------------------------------------
 
@@ -234,20 +255,30 @@ class Bench:
         return cost.bigquery_usd(bytes_billed, self.prices.bq_usd_per_tib)
 
     def snowflake_history(self, phase: Phase, query_ids: list[str]) -> None:
-        """Queries as Snowflake recorded them; billed time rebuilt by pulse.cost."""
+        """Queries as Snowflake recorded them; billed time rebuilt by pulse.cost.
+
+        dbt, the loader and each benchmark query ran in sessions of their own, all as this
+        user: query_history_by_session would search only the session asking.
+        """
         if not query_ids:
             return
         session = open_session("snowflake")
         quoted = ", ".join(f"'{q}'" for q in query_ids)
         table, _ = session.query(
-            "select date_part(epoch_millisecond, start_time) / 1000 as started, "
+            "select query_id, date_part(epoch_millisecond, start_time) / 1000 as started, "
             "date_part(epoch_millisecond, end_time) / 1000 as ended, bytes_scanned, "
             "credits_used_cloud_services as cloud_services, warehouse_size "
-            "from table(information_schema.query_history_by_session(result_limit => 10000)) "
+            "from table(information_schema.query_history_by_user(result_limit => 10000)) "
             f"where query_id in ({quoted})"
         )
         session.close()
         rows = [{k.lower(): v for k, v in r.items()} for r in table.to_pylist()]
+        if missing := set(query_ids) - {r["query_id"] for r in rows}:
+            # Without this a query Snowflake does not list would simply cost nothing
+            raise RuntimeError(
+                f"{phase.name}: {len(missing)} of {len(set(query_ids))} queries are not in "
+                f"Snowflake's query history, no cost can be estimated: {sorted(missing)[:3]}"
+            )
         # Only queries that ran on the warehouse resume it; metadata answers do not
         intervals = [(float(r["started"]), float(r["ended"])) for r in rows if r["warehouse_size"]]
         self.sf_intervals += intervals
@@ -262,10 +293,11 @@ class Bench:
         phase.bytes_scanned = sum(int(r["bytes_scanned"] or 0) for r in rows)
         phase.warehouse_seconds = estimate.execution_seconds
         phase.estimated_usd = estimate.estimated_usd
-        phase.notes = (
+        billed = (
             f"billed {estimate.billed_seconds:.0f} s over {estimate.resumes} resume(s) if the "
             "warehouse was suspended when the phase began; the run total is in snowflake_estimate"
         )
+        phase.notes = f"{phase.notes}; {billed}" if phase.notes else billed
 
     def queries(self) -> None:
         probe = open_session_for(self)
@@ -293,19 +325,26 @@ class Bench:
             self.phases.append(phase)
 
     def reconciliation(self) -> None:
+        query_ids: list[str] = []
+
         def run_reconcile(mode: str) -> None:
             left, right = open_session_for(self), open_session_for(self)
             report = reconcile(left, right, options=Options(mode=mode))
             left.close()
             right.close()
+            query_ids[:] = [
+                q for s in (left, right) if isinstance(s, SnowflakeSession) for q in s.query_ids
+            ]
             if not report.ok:
                 raise RuntimeError(f"self-reconciliation failed: {report.failures()}")
 
         # reconcile_self keeps its name and full mode, so results stay comparable over time
         phase = self.timed("reconcile_self", lambda: run_reconcile("full"))
         phase.notes = "full mode: all reconciled tables pulled twice and compared locally"
+        self.snowflake_history(phase, query_ids)
         phase = self.timed("reconcile_hierarchical", lambda: run_reconcile("hierarchical"))
         phase.notes = "hierarchical mode: partition profiles only, as the tables agree"
+        self.snowflake_history(phase, query_ids)
 
     # -- driver ------------------------------------------------------------------------
 
@@ -454,6 +493,11 @@ def run_bench(
         )
     if kind == "bigquery" and not os.environ.get("PULSE_LAKE_URI", "").startswith("gs://"):
         raise SystemExit("bigquery bench needs PULSE_LAKE_URI=gs://<bench bucket> (external table)")
+    if kind in CLOUD:
+        action = "replace bronze, the registry and the marts with synthetic data in"
+        if kind == "bigquery":
+            action = f"write synthetic files into {os.environ['PULSE_LAKE_URI']} and {action}"
+        confirm_target(kind, target_identity(warehouse), action)
     workdir = Path(tempfile.mkdtemp(prefix=f"pulse-bench-{kind}-"))
     try:
         result = Bench(warehouse, brands, days, end, repeats, workdir, prices).run()
