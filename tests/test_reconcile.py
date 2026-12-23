@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta, timezone
 from decimal import Decimal
 
@@ -154,3 +155,34 @@ def test_select_specs_accepts_short_and_qualified_names():
     assert select_specs(None) == list(SPECS)
     with pytest.raises(ValueError, match="unknown table"):
         select_specs(["nope"])
+
+
+def test_integers_match_exactly_whatever_their_size():
+    # 2 in 3 billion is inside the 1e-9 relative tolerance, which is for floats only
+    big = duckdb_like(views=pa.array([3_000_000_000, 30, 20], pa.int64()))
+    off = duckdb_like(views=pa.array([3_000_000_002, 30, 20], pa.int64()))
+    checks = results(compare(big, off, SPEC))
+    assert [n for n in ("aggregates", "dimensions", "values") if checks[n].ok] == []
+    assert checks["values"].message == "differ: views (1)"
+    assert all(c.ok for c in compare(big, big, SPEC))
+
+    # an absolute tolerance asked for by name still applies to an integer column
+    rounded = replace(SPEC, abs_tolerance={"views": 5.0})
+    assert all(c.ok for c in compare(big, off, rounded))
+
+
+def test_build_history_columns_are_checked_for_nulls_but_not_for_values():
+    spec = replace(SPEC, build_history=("_loaded_at",))
+    stamps = pa.timestamp("us", tz="UTC")
+    later = duckdb_like(_loaded_at=pa.array([LOADED + timedelta(days=1)] * 3, stamps))
+    assert not results(compare(duckdb_like(), later, SPEC))["values"].ok
+    assert all(c.ok for c in compare(duckdb_like(), later, spec))
+
+    unset = duckdb_like(_loaded_at=pa.array([LOADED, None, LOADED], stamps))
+    assert not results(compare(duckdb_like(), unset, spec))["nulls"].ok
+    without = duckdb_like().drop_columns(["_loaded_at"])
+    assert not results(compare(duckdb_like(), without, spec))["schema"].ok
+
+
+def test_fetch_time_is_compared_in_staging_only():
+    assert {s.name for s in SPECS if s.build_history} == {"gold.fct_brand_daily"}

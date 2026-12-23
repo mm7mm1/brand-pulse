@@ -45,6 +45,8 @@ import pyarrow as pa
 
 EPOCH_DAY = date(1970, 1, 1)
 EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+# Partition of the rows without a date: before 0001-01-01, the first date all three can hold
+NULL_PARTITION = -1_000_000
 WEIGHTS = 997  # key weights for the weighted float sums: 1..997
 HASHED_FAMILIES = ("integer", "decimal", "string", "date", "timestamp", "boolean")
 
@@ -187,7 +189,14 @@ class Plan:
     def partition_label(self, p: int) -> str:
         if self.partition is None:
             return f"bucket {p}"
+        if p == NULL_PARTITION:
+            return f"null {self.partition}"
         return (EPOCH_DAY + timedelta(days=int(p))).isoformat()
+
+
+def _date_partition(d: Dialect, plan: Plan) -> str:
+    day = d.month_start(str(plan.partition)) if plan.grain == "month" else str(plan.partition)
+    return f"coalesce({d.epoch_day(day)}, {NULL_PARTITION})"
 
 
 def profile_sql(d: Dialect, ref: str, plan: Plan) -> str:
@@ -195,10 +204,8 @@ def profile_sql(d: Dialect, ref: str, plan: Plan) -> str:
     cols = ", ".join(plan.all_columns)
     if plan.partition is None:
         part = f"mod({d.hex_slice('pf_kd', 1)}, {plan.buckets})"
-    elif plan.grain == "month":
-        part = d.epoch_day(d.month_start(plan.partition))
     else:
-        part = d.epoch_day(plan.partition)
+        part = _date_partition(d, plan)
     nulls = "".join(
         f", sum(case when {c} is null then 1 else 0 end) as nulls__{c}" for c in plan.all_columns
     )
@@ -228,9 +235,7 @@ def partition_filter(d: Dialect, plan: Plan, partitions: Sequence[int]) -> str:
     if plan.partition is None:
         key_hash = d.hex_md5(d.row_text(plan.key))
         return f"mod({d.hex_slice(key_hash, 1)}, {plan.buckets}) in ({values})"
-    if plan.grain == "month":
-        return f"{d.epoch_day(d.month_start(plan.partition))} in ({values})"
-    return f"{d.epoch_day(plan.partition)} in ({values})"
+    return f"{_date_partition(d, plan)} in ({values})"
 
 
 # --- self-test ----------------------------------------------------------------------------
