@@ -1,9 +1,11 @@
 """The dashboard script run headless (streamlit AppTest) on a small hand-made gold layer."""
 
+import json
 from datetime import date, timedelta
 from pathlib import Path
 
 import duckdb
+import pyarrow as pa
 import pytest
 
 st = pytest.importorskip("streamlit")
@@ -105,3 +107,28 @@ def test_a_category_without_one_whole_day_says_so(app):
     at = app(incomplete=tuple(LAST - timedelta(days=i) for i in range(40)))
     assert not at.exception and not at.metric
     assert "No day has data for every brand" in at.info[0].value
+
+
+def fields(spec):
+    """Every column a Vega-Lite spec reads, wherever it is nested."""
+    if isinstance(spec, list):
+        return set().union(*map(fields, spec))
+    if not isinstance(spec, dict):
+        return set()
+    own = {spec["field"]} if isinstance(spec.get("field"), str) else set()
+    own |= set(spec.get("fields", [])) | set(spec.get("groupby", []))
+    return own.union(*map(fields, spec.values()))
+
+
+def test_the_charts_read_columns_their_data_has(app):
+    """Streamlit rewrites names in the spec it sends to the browser, so a chart can come out
+    empty without an exception: compare the spec as sent with the data as sent."""
+    charts = app().get("arrow_vega_lite_chart")
+    assert len(charts) == 2
+    pivoted = {name.lower().replace(" ", "_") for name in BRANDS}
+    for chart in charts:
+        columns = set()
+        for dataset in chart.proto.datasets:
+            columns |= set(pa.ipc.open_stream(dataset.data.data).schema.names)
+        read = fields(json.loads(chart.proto.spec))
+        assert read and read <= columns | pivoted

@@ -143,13 +143,15 @@ names = in_category.brand_name.tolist()
 colors = {name: PALETTE[i % len(PALETTE)] for i, name in enumerate(names)}
 color = alt.Scale(domain=names, range=list(colors.values()))
 
+# Charts use `day`: Streamlit takes a quoted view_<letters> in a chart for a name Altair
+# generated and renames it, which leaves a chart of view_date without data
 share = query(
-    "select * from gold.fct_share_of_attention "
+    "select *, view_date as day from gold.fct_share_of_attention "
     "where category = ? and view_date between ? and ? order by view_date",
     (category, start, last_day),
 )
 events = query(
-    "select * from gold.fct_buzz_events "
+    "select *, view_date as day from gold.fct_buzz_events "
     "where category = ? and view_date between ? and ? order by z_score desc",
     (category, start, last_day),
 )
@@ -184,8 +186,8 @@ t3.metric(f"Buzz events, last {period}", len(events))
 # --- Share of attention over time ------------------------------------------------------
 
 st.subheader("Share of attention, 7-day average")
-hover = alt.selection_point(nearest=True, on="pointerover", fields=["view_date"], empty=False)
-base = alt.Chart(share).encode(x=alt.X("view_date:T", title=None))
+hover = alt.selection_point(nearest=True, on="pointerover", fields=["day"], empty=False)
+base = alt.Chart(share).encode(x=alt.X("day:T", title=None))
 lines = base.mark_line(strokeWidth=2, interpolate="monotone").encode(
     y=alt.Y("share_7d_avg:Q", title=None, axis=alt.Axis(format="%", grid=True)),
     color=alt.Color("brand_name:N", scale=color, legend=alt.Legend(orient="top", title=None)),
@@ -196,12 +198,12 @@ dots = base.mark_point(filled=True, size=70).encode(
     opacity=alt.condition(hover, alt.value(1), alt.value(0)),
 )
 # One tooltip per day listing every brand: pivot to one column per brand_id
-tooltip = [alt.Tooltip("view_date:T", title="Date", format="%d %b %Y")] + [
+tooltip = [alt.Tooltip("day:T", title="Date", format="%d %b %Y")] + [
     alt.Tooltip(f"{bid}:Q", title=name, format=".1%")
     for bid, name in zip(in_category.brand_id, in_category.brand_name, strict=True)
 ]
 crosshair = (
-    base.transform_pivot("brand_id", value="share_7d_avg", groupby=["view_date"])
+    base.transform_pivot("brand_id", value="share_7d_avg", groupby=["day"])
     .mark_rule(color="#8a8a85", strokeWidth=1)
     .encode(opacity=alt.condition(hover, alt.value(0.6), alt.value(0)), tooltip=tooltip)
     .add_params(hover)
@@ -224,12 +226,12 @@ brand_color = colors[brand]
 daily = share[share.brand_name == brand]
 spikes = events[events.brand_name == brand]
 
-day_hover = alt.selection_point(nearest=True, on="pointerover", fields=["view_date"], empty=False)
+day_hover = alt.selection_point(nearest=True, on="pointerover", fields=["day"], empty=False)
 line = (
     alt.Chart(daily)
     .mark_line(strokeWidth=2, color=brand_color)
     .encode(
-        x=alt.X("view_date:T", title=None),
+        x=alt.X("day:T", title=None),
         y=alt.Y("views:Q", title=None, axis=alt.Axis(format="~s")),
     )
 )
@@ -237,10 +239,10 @@ rule = (
     alt.Chart(daily)
     .mark_rule(color="#8a8a85", strokeWidth=1)
     .encode(
-        x="view_date:T",
+        x="day:T",
         opacity=alt.condition(day_hover, alt.value(0.6), alt.value(0)),
         tooltip=[
-            alt.Tooltip("view_date:T", title="Date", format="%d %b %Y"),
+            alt.Tooltip("day:T", title="Date", format="%d %b %Y"),
             alt.Tooltip("views:Q", title="Views", format=","),
             alt.Tooltip("views_7d_avg:Q", title="7-day avg", format=",.0f"),
         ],
@@ -251,10 +253,10 @@ markers = (
     alt.Chart(spikes)
     .mark_point(filled=True, size=110, color=brand_color, stroke="#ffffff", strokeWidth=2)
     .encode(
-        x="view_date:T",
+        x="day:T",
         y="views:Q",
         tooltip=[
-            alt.Tooltip("view_date:T", title="Buzz event", format="%d %b %Y"),
+            alt.Tooltip("day:T", title="Buzz event", format="%d %b %Y"),
             alt.Tooltip("views:Q", title="Views", format=","),
             alt.Tooltip("baseline_views:Q", title="Baseline", format=",.0f"),
             alt.Tooltip("lift:Q", title="Lift", format=".1f"),

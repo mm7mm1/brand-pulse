@@ -104,7 +104,7 @@ make tf-check           # terraform fmt/validate on both roots, checkov
 | Ingestion | retries, cut-off responses, Retry-After, rate limiting, idempotent reruns, skip-not-clear, no shrinking files, renamed titles, zero days, `--strict` | `tests/test_ingest.py`, `tests/test_wiki.py`, `tests/test_cli.py` |
 | dbt | primary keys, not-null, no missing days, brands current, shares sum to 1, value ranges, three unit tests, freshness of the load and of the newest day | `transform/` |
 | Scenarios | incremental vs full refresh, late and corrected data, a late brand, a stalled source, history and registry guards, duplicates, gaps, nulls, added columns, repeated ingestion, empty batches | `tests/test_scenarios.py` |
-| Dashboard | the app run headless: a sixth brand, an incomplete last day, a share table behind the daily one | `tests/test_dashboard.py` |
+| Dashboard | the app run headless: a sixth brand, an incomplete last day, a share table behind the daily one, charts that find their columns | `tests/test_dashboard.py` |
 | Portability | every model and test compiled for three targets and parsed in that dialect | `tests/test_sql_portability.py` |
 | Snowflake loader | statement order, temporary stage per run, overlapping runs, interrupted uploads, COPY failures, rollback, schema drift, reruns (against a simulated account) | `tests/test_snowflake_load.py` |
 | Reconciliation | full and hierarchical modes, canonical checksum, self-test, edge cases, seeded random corruptions | `tests/test_reconcile.py`, `tests/test_profile.py` |
