@@ -2,6 +2,7 @@
 
 import random
 import uuid
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
@@ -213,6 +214,28 @@ def test_a_table_without_dates_is_bucketed_by_key(tmp_path):
     checks = {c.name: c for c in t.checks}
     assert checks["partitions"].message.startswith("1 of ")
     assert checks["values"].sample[0]["brand_id"] == "b17"
+
+
+@pytest.mark.parametrize("grain", ["day", "month"])
+def test_a_null_date_is_a_partition_of_its_own_and_reported_as_a_null_key(tmp_path, grain):
+    spec = replace(SPEC, grain=grain)
+    _, checks = run(tmp_path, table(), edit(table(), 5, "view_date", None), spec=spec)
+    assert not checks["primary_key_right"].ok
+    assert checks["primary_key_right"].message == "0 duplicated rows, 1 null keys"
+    reasons = {s["partition"]: s["reasons"] for s in checks["partitions"].sample}
+    assert reasons["null view_date"] == "only right"
+    assert checks["missing_rows"].message.startswith("1 only left, 1 only right")
+
+
+def test_build_history_columns_are_left_out_of_the_checksum(tmp_path):
+    spec = replace(SPEC, build_history=("_loaded_at",))
+    later = edit(table(), 9, "_loaded_at", LOADED + timedelta(days=1))
+    assert not run(tmp_path, table(), later)[0].ok
+    t, _ = run(tmp_path, table(), later, spec=spec)
+    assert t.ok and t.mode == "hierarchical"
+    assert t.notes == ["values of _loaded_at not compared: they record when each side was built"]
+    unset = edit(table(), 9, "_loaded_at", None)
+    assert not run(tmp_path, table(), unset, spec=spec)[1]["nulls"].ok
 
 
 def test_a_failed_self_test_falls_back_to_full(tmp_path, monkeypatch):

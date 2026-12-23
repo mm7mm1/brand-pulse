@@ -13,7 +13,7 @@ normaliser in `src/pulse/reconcile.py`.
 | Auth | none | ADC (service account on Cloud Run) | key pair, from the environment |
 | Incremental | `delete+insert` of the lookback days | `insert_overwrite` of day partitions | `delete+insert` of the lookback days |
 | Physical layout | none | partitioned by day, clustered by category, brand | none (no clustering key) |
-| Verified | built and tested in CI | ran in production until Dec 2026; compiled and parsed in CI | compiled and parsed in CI; never run against an account |
+| Verified | built and tested in CI | an earlier version ran daily as a personal deployment until Dec 2026; compiled and parsed in CI | compiled and parsed in CI; never run against an account |
 
 ## Engine differences and how they are handled
 
@@ -45,7 +45,7 @@ Nothing in CI or the tests needs a Snowflake account. To run it live:
    ```
 
 2. Account objects, with an admin's credentials in `SNOWFLAKE_*` provider variables
-   (see [terraform.md](terraform.md#snowflake-root)):
+   (see [terraform.md](terraform.md#authentication)):
 
    ```bash
    cd infra/snowflake
@@ -131,4 +131,4 @@ make reconcile RIGHT=bigquery:$GCP_PROJECT
 
 Every query runs with `maximum_bytes_billed` (1 GB unless `PULSE_BQ_MAX_BYTES_BILLED` says
 otherwise), so a mistaken full scan of something large fails instead of being billed.
-An environment is a project: dev, CI and production never share datasets.
+An environment is a project: development, CI and the daily deployment never share datasets.

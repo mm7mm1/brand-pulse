@@ -52,6 +52,27 @@ def require_env(name: str) -> str:
     return value
 
 
+def target_identity(spec: str) -> str:
+    """The name a confirmation must repeat: the Snowflake database, the GCP project or the
+    DuckDB file a command would write to."""
+    kind, _, location = spec.partition(":")
+    if kind == "snowflake":
+        return os.environ.get("SNOWFLAKE_DATABASE", "BRAND_PULSE")
+    if kind == "bigquery":
+        return location or os.environ.get("GCP_PROJECT", "")
+    return location
+
+
+def confirm_target(kind: str, identity: str, action: str) -> None:
+    """Refuse to overwrite a target nobody named. The integration run and the benchmark build
+    synthetic data over whatever the environment points at, which by default is the real one."""
+    if not identity or os.environ.get("PULSE_INTEGRATION_CONFIRM") != identity:
+        raise RuntimeError(
+            f"refusing to {action} {kind} {identity!r}: set PULSE_INTEGRATION_CONFIRM={identity} "
+            "if it is an isolated development target"
+        )
+
+
 class DuckDBSession:
     kind = "duckdb"
 
@@ -148,6 +169,7 @@ class SnowflakeSession:
 
     def __init__(self, use_cache: bool = True, connection: Any = None):
         self.con = connection or snowflake_connection()
+        self.query_ids: list[str] = []  # everything this session ran, for cost attribution
         if not use_cache:
             # The result cache would answer a repeated query without touching the warehouse
             self.con.cursor().execute("alter session set use_cached_result = false")
@@ -159,6 +181,7 @@ class SnowflakeSession:
         started = time.perf_counter()
         cur = self.con.cursor()
         cur.execute(sql)
+        self.query_ids.append(cur.sfqid)
         table = cur.fetch_arrow_all(force_return_table=True)
         return table, QueryStats(seconds=time.perf_counter() - started, query_id=cur.sfqid)
 

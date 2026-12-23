@@ -26,14 +26,17 @@ models:
         data_tests: [not_null]
 
   - name: fct_share_of_attention
-    description: Share of a category's daily pageviews per brand, with 7-day smoothing and WoW.
+    description: >
+      Share of a category's daily pageviews per brand, with 7-day smoothing and WoW. The share
+      is null on a day an active brand of the category has not arrived for; the averages are
+      null until their window holds 7 days, the week-over-week change until day 14.
     data_tests:
       - unique_key:
           arguments:
             columns: [brand_id, view_date]
       - expression_is_true:
           arguments:
-            # null only when the whole category had zero views that day
+            # null when the category had zero views that day, or a brand's day is missing
             expression: "share_of_attention is null or (share_of_attention >= 0 and share_of_attention <= 1)"
 
   - name: fct_buzz_events
@@ -84,9 +87,50 @@ unit_tests:
           - {brand_id: puma, brand_name: Puma, category: sportswear, view_date: 2026-11-01, views: 2}
           - {brand_id: adidas, brand_name: Adidas, category: sportswear, view_date: 2026-11-01, views: 0}
           - {brand_id: netflix, brand_name: Netflix, category: streaming, view_date: 2026-11-01, views: 0}
+      - input: ref('stg_brands')
+        rows:
+          - {brand_id: nike, category: sportswear, is_active: true}
+          - {brand_id: puma, category: sportswear, is_active: true}
+          - {brand_id: adidas, category: sportswear, is_active: true}
+          - {brand_id: netflix, category: streaming, is_active: true}
     expect:
       rows:
         - {brand_id: nike, view_date: 2026-11-01, share_of_attention: 0.3333333333333333}
         - {brand_id: puma, view_date: 2026-11-01, share_of_attention: 0.6666666666666666}
         - {brand_id: adidas, view_date: 2026-11-01, share_of_attention: 0.0}
         - {brand_id: netflix, view_date: 2026-11-01, share_of_attention: null}
+
+  - name: a_day_an_active_brand_is_missing_from_has_no_share
+    description: >
+      Puma's row for day 2 has not arrived: Nike would get the whole category, so the day has
+      no share. Day 1 is complete although Asics starts on day 3, and days 2 and 3 do not wait
+      for Umbro, which is retired.
+    model: fct_share_of_attention
+    overrides:
+      macros:
+        is_incremental: false
+    given:
+      - input: ref('fct_brand_daily')
+        rows:
+          - {brand_id: nike, brand_name: Nike, category: sportswear, view_date: 2026-11-01, views: 1}
+          - {brand_id: puma, brand_name: Puma, category: sportswear, view_date: 2026-11-01, views: 3}
+          - {brand_id: umbro, brand_name: Umbro, category: sportswear, view_date: 2026-11-01, views: 4}
+          - {brand_id: nike, brand_name: Nike, category: sportswear, view_date: 2026-11-02, views: 1}
+          - {brand_id: nike, brand_name: Nike, category: sportswear, view_date: 2026-11-03, views: 1}
+          - {brand_id: puma, brand_name: Puma, category: sportswear, view_date: 2026-11-03, views: 2}
+          - {brand_id: asics, brand_name: ASICS, category: sportswear, view_date: 2026-11-03, views: 1}
+      - input: ref('stg_brands')
+        rows:
+          - {brand_id: nike, category: sportswear, is_active: true}
+          - {brand_id: puma, category: sportswear, is_active: true}
+          - {brand_id: asics, category: sportswear, is_active: true}
+          - {brand_id: umbro, category: sportswear, is_active: false}
+    expect:
+      rows:
+        - {brand_id: nike, view_date: 2026-11-01, views: 1, share_of_attention: 0.125}
+        - {brand_id: puma, view_date: 2026-11-01, views: 3, share_of_attention: 0.375}
+        - {brand_id: umbro, view_date: 2026-11-01, views: 4, share_of_attention: 0.5}
+        - {brand_id: nike, view_date: 2026-11-02, views: 1, share_of_attention: null}
+        - {brand_id: nike, view_date: 2026-11-03, views: 1, share_of_attention: 0.25}
+        - {brand_id: puma, view_date: 2026-11-03, views: 2, share_of_attention: 0.5}
+        - {brand_id: asics, view_date: 2026-11-03, views: 1, share_of_attention: 0.25}

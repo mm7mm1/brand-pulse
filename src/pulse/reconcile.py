@@ -50,6 +50,9 @@ class TableSpec:
     dimensions: tuple[str, ...] = ()
     measures: tuple[str, ...] = ()
     timestamps: tuple[str, ...] = ()
+    # Columns whose values say when a side was built, not what it holds: their presence, type
+    # and nulls are still checked, their values are not
+    build_history: tuple[str, ...] = ()
     # Absolute tolerance per column, for values rounded in the model (lift to 0.01): two
     # engines can land on either side of a rounding boundary.
     abs_tolerance: Mapping[str, float] = field(default_factory=dict)
@@ -83,6 +86,10 @@ SPECS: tuple[TableSpec, ...] = (
         dimensions=("category", "brand_id"),
         measures=("views",),
         timestamps=("_loaded_at",),
+        # Ingestion restamps the whole month, an incremental build copies only the last days:
+        # a table built daily and a fresh one keep different stamps for the same views.
+        # Staging, compared above, is where equal stamps prove identical input
+        build_history=("_loaded_at",),
     ),
     TableSpec(
         "gold",
@@ -282,11 +289,14 @@ def _rows(con: Any, sql: str) -> list[dict[str, Any]]:
 
 
 def _differs(spec: TableSpec, column: str, kind: str, left: str, right: str) -> str:
-    if kind in ("float", "integer") and column not in spec.key:
-        tol = spec.abs_tolerance.get(column, 0.0)
+    tol = spec.abs_tolerance.get(column, 0.0)
+    # Only floats depend on summation order; an integer or a decimal is exact, and a relative
+    # tolerance would hide a real difference once the values are large
+    rel = spec.rel_tolerance if kind == "float" else 0.0
+    if kind == "float" or tol:
         return (
             f"(({left} is null) != ({right} is null) or abs({left} - {right}) > "
-            f"{tol} + {spec.rel_tolerance} * greatest(abs({left}), abs({right})))"
+            f"{tol} + {rel} * greatest(abs({left}), abs({right})))"
         )
     return f"{left} is distinct from {right}"
 
@@ -369,12 +379,13 @@ def compare(left: pa.Table, right: pa.Table, spec: TableSpec) -> list[Check]:
         for stat, x, y in zip(("count", "sum", "min", "max"), a or (), b or (), strict=True):
             if x is None and y is None:
                 continue
-            if (
-                x is None
-                or y is None
-                or abs(float(x) - float(y))
-                > tol_abs + spec.rel_tolerance * max(abs(float(x)), abs(float(y)))
-            ):
+            if x is None or y is None:
+                differs = True
+            elif stat == "count" or lt[m] != "float":  # exact, like _differs
+                differs = abs(x - y) > (0 if stat == "count" else tol_abs)
+            else:
+                differs = abs(x - y) > tol_abs + spec.rel_tolerance * max(abs(x), abs(y))
+            if differs:
                 agg_diffs.append({"measure": m, "stat": stat, "left": x, "right": y})
     checks.append(
         Check(
@@ -391,7 +402,7 @@ def compare(left: pa.Table, right: pa.Table, spec: TableSpec) -> list[Check]:
         sums = "".join(f", sum({m}) as {m}" for m in measures)
         cond = " or ".join(
             [_differs(spec, "n", "integer", "a.n", "b.n")]
-            + [_differs(spec, m, "float", f"a.{m}", f"b.{m}") for m in measures]
+            + [_differs(spec, m, lt[m], f"a.{m}", f"b.{m}") for m in measures]
         )
         rows = _rows(
             con,
@@ -436,7 +447,7 @@ def compare(left: pa.Table, right: pa.Table, spec: TableSpec) -> list[Check]:
 
     value_diffs: list[dict[str, Any]] = []
     differing_columns = []
-    for c in (c for c in common if c not in spec.key):
+    for c in (c for c in common if c not in (*spec.key, *spec.build_history)):
         cond = _differs(spec, c, lt[c], f"l.{c}", f"r.{c}")
         (n,) = con.execute(f"select count(*) from l join r on {join} where {cond}").fetchone() or (
             0,
@@ -495,10 +506,15 @@ def _one(
     options: Options,
     self_tests: dict[int, tuple[bool, str]],
 ) -> TableReport:
+    mode, notes = options.mode, []
+    if spec.build_history:
+        notes.append(
+            f"values of {', '.join(spec.build_history)} not compared: they record when each "
+            "side was built"
+        )
     if options.exact:
         spec = replace(spec, abs_tolerance={}, rel_tolerance=0.0)
-        return _full(left, right, spec, ["exact: every tolerance is zero"])
-    mode, notes = options.mode, []
+        return _full(left, right, spec, [*notes, "exact: every tolerance is zero"])
     if mode == "auto":
         n = max(_count(left, spec), _count(right, spec))
         mode = "full" if n <= options.full_threshold_rows else "hierarchical"
@@ -579,10 +595,11 @@ def _plans(spec: TableSpec, ls: pa.Schema, rs: pa.Schema) -> tuple[Check, pf.Pla
             t = schema.field(c).type
             has_tz = not pa.types.is_timestamp(t) or t.tz is not None
             columns[c] = pf.Column(c, fam, scale if fam == "decimal" else 0, has_tz)
+        compared = [col for col in columns.values() if col.name not in spec.build_history]
         return pf.Plan(
             key=tuple(columns[k] for k in spec.key),
-            hashed=tuple(col for col in columns.values() if col.family in pf.HASHED_FAMILIES),
-            floats=tuple(col.name for col in columns.values() if col.family == "float"),
+            hashed=tuple(col for col in compared if col.family in pf.HASHED_FAMILIES),
+            floats=tuple(col.name for col in compared if col.family == "float"),
             all_columns=tuple(common),
             partition=spec.partition,
             grain=spec.grain,

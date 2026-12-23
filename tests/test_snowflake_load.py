@@ -31,7 +31,7 @@ from pulse.synthetic import SyntheticClient
 
 NIKE = Brand("nike", "Nike", "sportswear", "en.wikipedia", "Nike,_Inc.")
 PUMA = Brand("puma", "Puma", "sportswear", "en.wikipedia", "Puma_(brand)")
-NOW = datetime(2026, 11, 10, 6, tzinfo=UTC)
+NOW = datetime(2026, 11, 3, 6, tzinfo=UTC)
 PUT_COLUMNS = ["source", "target", "source_size", "target_size", "source_compression",
                "target_compression", "status", "message"]  # fmt: skip
 
@@ -111,7 +111,7 @@ def connector_put(local, encryption):
 class Cursor:
     def __init__(self, session):
         self.s, self.a = session, session.account
-        self.description, self._rows = [("status",)], []
+        self.description, self._rows, self.sfqid = [("status",)], [], None
 
     def _result(self, names, rows):
         self.description, self._rows = [(n,) for n in names], rows
@@ -120,6 +120,7 @@ class Cursor:
         sql = " ".join(sql.split())
         s, a, f = self.s, self.a, self.s.faults
         s.statements.append(sql)
+        self.sfqid = f"query-{len(s.statements)}"
         if "before" in f and sql.startswith(f["before"]):
             f.pop("before_hook")()
             f.pop("before")
@@ -212,13 +213,16 @@ def test_scan_counts_rows_per_month_and_fingerprints_the_files(lake):
 def test_stage_work_happens_before_the_transaction_and_the_stage_is_dropped(lake):
     account = Account()
     session = account.session()
-    load(session, lake, run_id="r1")
+    loaded = load(session, lake, run_id="r1")
     order = [sql.split()[0] for sql in session.statements]
     assert order == ["create", "select", "create", "put", "put", "list", "begin", "delete",
                      "copy", "select", "commit", "drop"]  # fmt: skip
     assert "create temporary stage bronze.load_r1" in session.statements[2]
     assert "from @bronze.load_r1/pageviews/" in session.statements[8]
     assert holds_lake(account, lake) and session.stages == {}
+    # the statements that keep a warehouse running, for the benchmark's cost estimate
+    ran = [order[int(q.removeprefix("query-")) - 1] for q in loaded.query_ids]
+    assert ran == ["select", "delete", "copy", "select"]
 
 
 def test_overlapping_runs_cannot_touch_each_others_files(lake):

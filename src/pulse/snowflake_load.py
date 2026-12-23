@@ -34,7 +34,7 @@ import hashlib
 import logging
 import uuid
 from collections import defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -85,6 +85,7 @@ class LakeSnapshot:
     views: int
     fingerprint: str  # sha256 over the slice names and bytes: identical input, provably
     by_month: dict[str, tuple[int, int]] = field(default_factory=dict)  # rows, views
+    query_ids: tuple[str, ...] = ()  # the load's warehouse queries, for cost attribution
 
     @property
     def months(self) -> list[Path]:
@@ -194,6 +195,7 @@ def load(
     cur = connection.cursor()
     cur.execute(DDL)
     check_table_schema(cur)
+    query_ids = [cur.sfqid]
 
     cur.execute(f"create temporary stage {stage} file_format = ({FILE_FORMAT})")
     try:
@@ -201,13 +203,16 @@ def load(
         cur.execute("begin")
         try:
             cur.execute(f"delete from {TABLE}")
+            query_ids.append(cur.sfqid)
             cur.execute(
                 f"copy into {TABLE} from @{stage}/{dataset}/ "
                 f"file_format = ({FILE_FORMAT}) match_by_column_name = case_insensitive "
                 "pattern = '.*[.]parquet' force = true on_error = abort_statement"
             )
+            query_ids.append(cur.sfqid)
             _check_copy(snapshot, _rows(cur))
             _check_table(cur, snapshot)
+            query_ids.append(cur.sfqid)
             if inject_failure_before_commit:
                 raise RuntimeError("injected failure before commit (integration test)")
             cur.execute("commit")
@@ -227,7 +232,7 @@ def load(
         run_id,
         snapshot.fingerprint[:12],
     )
-    return snapshot
+    return replace(snapshot, query_ids=tuple(query_ids))
 
 
 def _stage(cur: Any, stage: str, dataset: str, snapshot: LakeSnapshot) -> None:

@@ -152,8 +152,8 @@ resource "google_service_account" "orchestrator" {
   depends_on   = [google_project_service.apis]
 }
 
-# Least privilege, one identity per job. Ingest only writes lake objects (objectUser:
-# create, overwrite, delete - no IAM, no BigQuery). dbt only reads the lake, reads bronze
+# Least privilege, one identity per job. Ingest only works on lake objects (objectUser:
+# read, create, overwrite, delete - no IAM, no BigQuery). dbt only reads the lake, reads bronze
 # and writes the layers it builds.
 resource "google_storage_bucket_iam_member" "ingest_lake" {
   bucket = google_storage_bucket.lake.name
@@ -240,6 +240,11 @@ resource "google_cloud_run_v2_job" "transform" {
         env {
           name  = "GCP_PROJECT"
           value = var.project_id
+        }
+        env {
+          # A query job runs in one location, and profiles.yml assumes US without this
+          name  = "PULSE_BQ_LOCATION"
+          value = var.bq_location
         }
         resources {
           limits = { cpu = "1", memory = "2Gi" }
