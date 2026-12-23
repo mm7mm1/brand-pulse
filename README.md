@@ -4,8 +4,9 @@
 
 Share-of-attention analytics for competing brands. Daily Wikipedia pageviews for a registry
 of brands land in a parquet lake; one dbt project builds the same medallion model on
-DuckDB, BigQuery and Snowflake; a reconciliation tool proves the warehouses agree; a
-dashboard shows which brand owns its category's attention and which days it spiked.
+DuckDB, BigQuery and Snowflake; a reconciliation tool compares the builds (so far run DuckDB
+to DuckDB only); a dashboard shows which brand owns its category's attention and which days
+it spiked.
 
 **Business question.** Wikipedia pageviews are a free, daily, public proxy for public
 attention. For a category (sportswear, streaming, AI assistants) the model answers: what
@@ -16,7 +17,7 @@ and on which days did a brand jump far above its own baseline.
 
 | | DuckDB | BigQuery | Snowflake |
 |---|---|---|---|
-| Executed: dbt build and tests | every CI run, on a synthetic lake | the previous version ran daily until the project lost billing (Dec 2026); this branch: no | no |
+| Executed: dbt build and tests | every CI run, on a synthetic lake | the previous version ran daily until the project lost billing (Dec 2026); the current version: no | no |
 | Executed: integration scenario | every CI run (`pulse integration --warehouse duckdb`) | ready, not run ([docs/integration.md](docs/integration.md)) | ready, not run |
 | Offline only: compiled and parsed | yes | every CI run, no connection | every CI run, no connection |
 | Offline only: reconciliation SQL | executed | parsed with sqlglot | parsed with sqlglot |
@@ -147,7 +148,9 @@ row as column, key, left value and right value.
 `pulse bench` runs full refresh, tests, an incremental day, four representative queries and
 reconciliation on a deterministic synthetic dataset of any size, and records only what it
 measured. DuckDB results are in [docs/benchmarks.md](docs/benchmarks.md): at 1,500 brands
-the incremental run fell from 87% to 28% of a full refresh. `pulse bench-reconcile` compares
+the incremental model run fell from 87% to 28% of a full refresh. The daily build did not get
+faster, because the same change added a test that reads the whole lake: models plus tests took
+14.1 s before and 14.5 s after at 1,500 brands, 5.4 s and 8.1 s at 500. `pulse bench-reconcile` compares
 the two reconciliation modes ([docs/reconciliation.md](docs/reconciliation.md#accuracy-scale-and-cost)).
 BigQuery and Snowflake runs need `--allow-cloud` and have not been executed.
 
