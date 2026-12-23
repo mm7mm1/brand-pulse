@@ -7,6 +7,7 @@ import uuid
 from datetime import date
 
 import pyarrow as pa
+import pyarrow.compute as pc
 import pyarrow.fs as pafs
 import pyarrow.parquet as pq
 
@@ -51,6 +52,13 @@ class Lake:
 
     def read_slice(self, path: str) -> pa.Table:
         return pq.read_table(path, filesystem=self.fs)
+
+    def last_day(self, path: str) -> date | None:
+        """The latest date a slice holds, None when there is no file yet."""
+        if not self.exists(path):
+            return None
+        dates = pq.read_table(path, columns=["date"], filesystem=self.fs).column("date")
+        return pc.max(dates).as_py()
 
     def exists(self, path: str) -> bool:
         return self.fs.get_file_info(path).type == pafs.FileType.File

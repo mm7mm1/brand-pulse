@@ -10,7 +10,7 @@ from pulse.wiki import SourceError
 
 NIKE = Brand("nike", "Nike", "sportswear", "en.wikipedia", "Nike,_Inc.")
 PUMA = Brand("puma", "Puma", "sportswear", "en.wikipedia", "Puma_(brand)")
-NOW = datetime(2026, 11, 10, 6, tzinfo=UTC)
+NOW = datetime(2026, 11, 4, 6, tzinfo=UTC)
 
 
 class FakeClient:
@@ -48,8 +48,8 @@ def test_window_across_months_writes_one_file_per_brand_month(tmp_path):
     lake, client = Lake(str(tmp_path)), FakeClient()
     summary = run([NIKE, PUMA], client, lake, date(2026, 10, 30), date(2026, 11, 2), now=NOW)
 
-    # one call per brand, starting at the first day of the first month
-    assert sorted(c[1:] for c in client.calls) == [(date(2026, 10, 1), date(2026, 11, 2))] * 2
+    # one call per brand, from the first day of the first month to yesterday
+    assert sorted(c[1:] for c in client.calls) == [(date(2026, 10, 1), date(2026, 11, 3))] * 2
     assert len(summary.written) == 4
     october = lake.read_slice(lake.slice_path("pageviews", date(2026, 10, 1), "nike"))
     assert october.num_rows == 31  # the whole month is rewritten, not just the window
@@ -132,3 +132,105 @@ def test_missing_current_title_fails_the_brand(tmp_path):
     brand = Brand("x", "X", "ai", "en.wikipedia", "Gone_title|Old_title")
     with pytest.raises(RuntimeError, match="x: 404"):
         run([brand], RenamedArticleClient(), lake, date(2026, 11, 1), date(2026, 11, 3), now=NOW)
+
+
+def nike_days(lake, month=date(2026, 11, 1)):
+    return lake.read_slice(lake.slice_path("pageviews", month, "nike")).column("date").to_pylist()
+
+
+@pytest.mark.parametrize(
+    ("start", "end", "last_day"),
+    [
+        (date(2026, 10, 5), date(2026, 10, 15), date(2026, 10, 31)),  # a past month: all of it
+        (date(2026, 11, 5), date(2026, 11, 9), date(2026, 11, 20)),  # this month: to yesterday
+    ],
+)
+def test_a_backfill_ending_inside_a_month_keeps_the_rest_of_it(tmp_path, start, end, last_day):
+    lake, now = Lake(str(tmp_path)), datetime(2026, 11, 21, 6, tzinfo=UTC)
+    run([NIKE], FakeClient(10), lake, date(2026, 10, 1), date(2026, 11, 20), now=now)
+    summary = run([NIKE], FakeClient(12), lake, start, end, now=now)
+
+    assert not summary.failed
+    assert max(nike_days(lake, start.replace(day=1))) == last_day
+
+
+class UntilClient(FakeClient):
+    """The API as of some day: nothing after `published` for the `late` titles."""
+
+    def __init__(self, published, late, **kwargs):
+        super().__init__(**kwargs)
+        self.published, self.late = published, set(late)
+
+    def daily_views(self, project, article, start, end):
+        items = super().daily_views(project, article, start, end)
+        if article not in self.late:
+            return items
+        return [i for i in items if i["timestamp"][:8] <= f"{self.published:%Y%m%d}"]
+
+
+def test_a_source_that_returns_less_than_the_lake_holds_does_not_replace_it(tmp_path, caplog):
+    lake = Lake(str(tmp_path))
+    window = date(2026, 10, 30), date(2026, 11, 3)
+    run([NIKE, PUMA], FakeClient(10), lake, *window, now=NOW)
+
+    shorter = UntilClient(date(2026, 11, 1), {"Nike,_Inc."}, views_per_day=99)
+    summary = run([NIKE, PUMA], shorter, lake, *window, now=NOW)
+    assert "nike: source ends 2026-11-01, the lake has data to 2026-11-03" in caplog.text
+    assert summary.failed.keys() == {"nike"}
+    for month in (date(2026, 10, 1), date(2026, 11, 1)):  # no month of the brand is replaced
+        nike = lake.read_slice(lake.slice_path("pageviews", month, "nike"))
+        assert set(nike.column("views").to_pylist()) == {10}
+
+    # the whole last month gone is the same loss, although there is no slice to compare
+    gone = UntilClient(date(2026, 10, 31), {"Nike,_Inc."})
+    assert run([NIKE, PUMA], gone, lake, *window, now=NOW).failed.keys() == {"nike"}
+    assert max(nike_days(lake)) == date(2026, 11, 3)
+
+
+def test_a_brand_without_the_latest_day_is_reported_as_behind(tmp_path, caplog):
+    client = UntilClient(date(2026, 11, 2), {"Nike,_Inc."})
+    window = date(2026, 11, 1), date(2026, 11, 3)
+    summary = run([NIKE, PUMA], client, Lake(str(tmp_path)), *window, now=NOW)
+    assert not summary.failed
+    assert summary.behind() == {"nike": date(2026, 11, 2)}
+    assert "latest day is missing for: nike ends 2026-11-02" in caplog.text
+
+
+def test_a_day_only_a_former_title_returned_is_not_the_brands_day(tmp_path):
+    # The redirect hits of the old title arrive first: 5 views would pass for the whole day
+    lake = Lake(str(tmp_path))
+    brand = Brand("nike", "Nike", "sportswear", "en.wikipedia", "New_title|Old_title")
+    client = UntilClient(date(2026, 11, 2), {"New_title"}, views_per_day=5)
+    run([brand], client, lake, date(2026, 11, 1), date(2026, 11, 3), now=NOW)
+    assert max(nike_days(lake)) == date(2026, 11, 2)
+
+
+class NewArticleClient(FakeClient):
+    """An article created on `born`: the API has no rows before it."""
+
+    def __init__(self, born, **kwargs):
+        super().__init__(**kwargs)
+        self.born = born
+
+    def daily_views(self, project, article, start, end):
+        return super().daily_views(project, article, max(start, self.born), end)
+
+
+def test_days_before_an_article_existed_are_absent_not_zero(tmp_path):
+    lake = Lake(str(tmp_path))
+    client = NewArticleClient(date(2026, 10, 20))
+    run([NIKE], client, lake, date(2026, 9, 1), date(2026, 11, 3), now=NOW)
+
+    assert not lake.exists(lake.slice_path("pageviews", date(2026, 9, 1), "nike"))
+    assert min(nike_days(lake, date(2026, 10, 1))) == date(2026, 10, 20)
+
+
+def test_a_quiet_first_day_of_a_running_series_is_still_a_zero(tmp_path):
+    lake = Lake(str(tmp_path))
+    run([NIKE], FakeClient(), lake, date(2026, 10, 1), date(2026, 10, 31), now=NOW)
+    # the API leaves out 1 November, a day with no views, and the window starts there
+    quiet_start = NewArticleClient(date(2026, 11, 2))
+    run([NIKE], quiet_start, lake, date(2026, 11, 1), date(2026, 11, 3), now=NOW)
+
+    november = lake.read_slice(lake.slice_path("pageviews", date(2026, 11, 1), "nike"))
+    assert november.column("views").to_pylist() == [0, 10, 10]
