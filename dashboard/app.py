@@ -28,8 +28,11 @@ SNAPSHOT_TABLES = {
     "gold.fct_buzz_events": "fct_buzz_events",
 }
 # Categorical slots in fixed order. A brand keeps its slot (brand_id order inside its
-# category) whatever the filters, so its colour never changes between views.
-PALETTE = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4"]
+# category) whatever the filters, so its colour never changes between views. Adjacent slots
+# stay apart for colour-blind readers; a ninth brand would start the order again.
+PALETTE = [
+    "#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300", "#4a3aa7", "#e34948",
+]  # fmt: skip
 PERIODS = {"30 days": 30, "90 days": 90, "1 year": 365}
 CATEGORY_LABELS = {
     "ai_assistants": "AI assistants",
@@ -101,17 +104,9 @@ brands = query(
     "select brand_id, brand_name, category from config.brands where is_active "
     "order by category, brand_id"
 )
-meta = query(
-    "select max(view_date) as last_day, max(_loaded_at) as loaded from gold.fct_brand_daily"
-)
-last_day = meta.last_day[0].date() if hasattr(meta.last_day[0], "date") else meta.last_day[0]
 
 st.title("Brand Pulse")
-st.caption(
-    "Share of attention across competing brands, from Wikipedia pageviews. "
-    f"Data through {last_day:%d %b %Y}, loaded {meta.loaded[0]:%d %b %H:%M} UTC "
-    f"({SOURCE})."
-)
+caption = st.empty()  # says how far the chosen category's data goes, known further down
 
 f1, f2, _ = st.columns([1, 1, 2])
 categories = sorted(brands.category.unique())
@@ -122,11 +117,31 @@ category = f1.selectbox(
     format_func=lambda c: CATEGORY_LABELS.get(c, c),
 )
 period = f2.radio("Period", list(PERIODS), index=1, horizontal=True)
+
+# The category's last day with a share. Not the newest day of fct_brand_daily: that day may
+# lack a brand, or belong to a build that failed before the share table was replaced, and
+# either way "the last 7 days" below would cover fewer days than it says
+meta = query(
+    "select max(view_date) as last_day, "
+    "(select max(_loaded_at) from gold.fct_brand_daily) as loaded "
+    "from gold.fct_share_of_attention where category = ? and share_of_attention is not null",
+    (category,),
+)
+if pd.isna(meta.last_day[0]):
+    st.info("No day has data for every brand of this category yet.")
+    st.stop()
+last_day = meta.last_day[0].date() if hasattr(meta.last_day[0], "date") else meta.last_day[0]
+caption.caption(
+    "Share of attention across competing brands, from Wikipedia pageviews. "
+    f"Data through {last_day:%d %b %Y}, loaded {meta.loaded[0]:%d %b %H:%M} UTC "
+    f"({SOURCE})."
+)
 start = last_day - timedelta(days=PERIODS[period] - 1)
 
 in_category = brands[brands.category == category]
 names = in_category.brand_name.tolist()
-color = alt.Scale(domain=names, range=PALETTE[: len(names)])
+colors = {name: PALETTE[i % len(PALETTE)] for i, name in enumerate(names)}
+color = alt.Scale(domain=names, range=list(colors.values()))
 
 share = query(
     "select * from gold.fct_share_of_attention "
@@ -146,8 +161,10 @@ prev = share[
     (share.view_date <= pd.Timestamp(last_day - timedelta(days=7)))
     & (share.view_date > pd.Timestamp(last_day - timedelta(days=14)))
 ]
-leader = share[share.view_date == pd.Timestamp(last_day)].sort_values(
-    "share_7d_avg", ascending=False
+leader = (
+    share[share.view_date == pd.Timestamp(last_day)]
+    .dropna(subset=["share_7d_avg"])
+    .sort_values("share_7d_avg", ascending=False)
 )
 
 t1, t2, t3 = st.columns(3)
@@ -189,21 +206,21 @@ crosshair = (
     .encode(opacity=alt.condition(hover, alt.value(0.6), alt.value(0)), tooltip=tooltip)
     .add_params(hover)
 )
-st.altair_chart((lines + dots + crosshair).properties(height=340), use_container_width=True)
+st.altair_chart((lines + dots + crosshair).properties(height=340), width="stretch")
 
 with st.expander("Table view"):
     st.dataframe(
         share.pivot(index="view_date", columns="brand_name", values="share_7d_avg")
         .sort_index(ascending=False)
-        .style.format("{:.1%}"),
-        use_container_width=True,
+        .style.format("{:.1%}", na_rep=""),
+        width="stretch",
     )
 
 # --- One brand: daily views and buzz events --------------------------------------------
 
 st.subheader("Daily views and buzz events")
 brand = st.selectbox("Brand", names)
-brand_color = PALETTE[names.index(brand)]
+brand_color = colors[brand]
 daily = share[share.brand_name == brand]
 spikes = events[events.brand_name == brand]
 
@@ -245,7 +262,7 @@ markers = (
         ],
     )
 )
-st.altair_chart((line + rule + markers).properties(height=280), use_container_width=True)
+st.altair_chart((line + rule + markers).properties(height=280), width="stretch")
 st.caption(
     "A buzz event is a day at least 3 standard deviations above the brand's previous "
     "28 days. Hover a marker for its lift and z-score."
@@ -255,7 +272,7 @@ st.subheader(f"Buzz events: {CATEGORY_LABELS.get(category, category)}")
 st.dataframe(
     events[["brand_name", "view_date", "views", "baseline_views", "lift", "z_score"]],
     hide_index=True,
-    use_container_width=True,
+    width="stretch",
     column_config={
         "brand_name": "Brand",
         "view_date": st.column_config.DateColumn("Date", format="DD MMM YYYY"),
