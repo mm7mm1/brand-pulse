@@ -59,7 +59,7 @@ through `GCP_PROJECT` and `SNOWFLAKE_DATABASE`.
 
 | Identity | Can | Cannot |
 |---|---|---|
-| `pulse-ingest` (GCP) | create, overwrite, delete lake objects | read or write BigQuery, change IAM |
+| `pulse-ingest` (GCP) | read, create, overwrite, delete lake objects | read or write BigQuery, change IAM |
 | `pulse-pipeline` (GCP, dbt) | read the lake and bronze, write silver, gold, config, run jobs | write the lake |
 | `pulse-orchestrator` | start the two jobs, start the workflow | read data |
 | `pulse-dashboard` | read gold and config | read bronze or silver, write anything |

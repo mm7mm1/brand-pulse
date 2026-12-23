@@ -62,17 +62,18 @@ Snowflake objects are a separate Terraform root (`infra/snowflake/`).
 
 ## Data flow
 
-1. **Ingest.** One API call per brand title returns the whole date range. Rows are summed
-   over a brand's current and former article titles, quiet days are written as 0, and each
-   month's file is replaced whole: `pageviews/month=YYYY-MM/<brand>.parquet`. A rerun
-   writes the same files; a failed brand keeps its previous files.
+1. **Ingest.** One API call per brand title returns the whole date range, widened to whole
+   months. Rows are summed over a brand's current and former article titles, quiet days are
+   written as 0, and each month's file is replaced whole:
+   `pageviews/month=YYYY-MM/<brand>.parquet`. A rerun writes the same files; a brand that
+   failed, was renamed, or came back with fewer days than the lake holds keeps its files.
 2. **Bronze.** The lake as each warehouse reads it: a glob (DuckDB), an external table
    (BigQuery), a transient table reloaded in one transaction (Snowflake).
 3. **Silver.** `stg_wiki__pageviews` types the rows; `stg_brands` is the registry seed.
 4. **Gold.** `fct_brand_daily` (incremental, replaces the last 3 days on each run),
    `fct_share_of_attention` (share of the category's daily views, 7-day smoothing,
-   week-over-week change), `fct_buzz_events` (z-score against the previous 28 days, the day
-   itself excluded).
+   week-over-week change; a day an active brand is missing from has no share),
+   `fct_buzz_events` (z-score against the previous 28 days, the day itself excluded).
 5. **Serve.** The dashboard reads gold from DuckDB, BigQuery or the published snapshot.
 
 ## Quick start
@@ -100,14 +101,15 @@ make tf-check           # terraform fmt/validate on both roots, checkov
 
 | Layer | What | Where |
 |---|---|---|
-| Ingestion | retries, Retry-After, rate limiting, idempotent reruns, skip-not-clear, renamed titles, zero days | `tests/test_ingest.py`, `tests/test_wiki.py` |
-| dbt | primary keys, not-null, no missing days, brands current, shares sum to 1, value ranges, two unit tests, source freshness | `transform/` |
-| Scenarios | incremental vs full refresh, late and corrected data, history and registry guards, duplicates, gaps, nulls, added columns, repeated ingestion, empty batches | `tests/test_scenarios.py` |
+| Ingestion | retries, cut-off responses, Retry-After, rate limiting, idempotent reruns, skip-not-clear, no shrinking files, renamed titles, zero days, `--strict` | `tests/test_ingest.py`, `tests/test_wiki.py`, `tests/test_cli.py` |
+| dbt | primary keys, not-null, no missing days, brands current, shares sum to 1, value ranges, three unit tests, freshness of the load and of the newest day | `transform/` |
+| Scenarios | incremental vs full refresh, late and corrected data, a late brand, a stalled source, history and registry guards, duplicates, gaps, nulls, added columns, repeated ingestion, empty batches | `tests/test_scenarios.py` |
+| Dashboard | the app run headless: a sixth brand, an incomplete last day, a share table behind the daily one | `tests/test_dashboard.py` |
 | Portability | every model and test compiled for three targets and parsed in that dialect | `tests/test_sql_portability.py` |
 | Snowflake loader | statement order, temporary stage per run, overlapping runs, interrupted uploads, COPY failures, rollback, schema drift, reruns (against a simulated account) | `tests/test_snowflake_load.py` |
 | Reconciliation | full and hierarchical modes, canonical checksum, self-test, edge cases, seeded random corruptions | `tests/test_reconcile.py`, `tests/test_profile.py` |
-| Cost model | resume minimum, idle tail, cloud services | `tests/test_cost.py` |
-| Integration | load, full refresh, correction, repeat, controlled failure, recovery, cleanup | `pulse integration`, CI |
+| Cost model | resume minimum, idle tail, cloud services; query history across sessions (simulated) | `tests/test_cost.py`, `tests/test_bench.py` |
+| Integration | load, full refresh, correction, repeat, controlled failure, recovery, cleanup; no start on an unnamed target | `pulse integration`, CI, `tests/test_integration_guard.py` |
 | Infrastructure | fmt, validate, tflint, checkov on both roots | CI `terraform`, `checkov` jobs |
 
 CI (`ci.yml`) needs no secrets. Live warehouse runs are `integration.yml`, started by hand
@@ -150,9 +152,11 @@ reconciliation on a deterministic synthetic dataset of any size, and records onl
 measured. DuckDB results are in [docs/benchmarks.md](docs/benchmarks.md): at 1,500 brands
 the incremental model run fell from 87% to 28% of a full refresh. The daily build did not get
 faster, because the same change added a test that reads the whole lake: models plus tests took
-14.1 s before and 14.5 s after at 1,500 brands, 5.4 s and 8.1 s at 500. `pulse bench-reconcile` compares
-the two reconciliation modes ([docs/reconciliation.md](docs/reconciliation.md#accuracy-scale-and-cost)).
-BigQuery and Snowflake runs need `--allow-cloud` and have not been executed.
+14.1 s before and 14.5 s after at 1,500 brands, 5.4 s and 8.1 s at 500. `pulse bench-reconcile`
+compares the two reconciliation modes
+([docs/reconciliation.md](docs/reconciliation.md#accuracy-scale-and-cost)). BigQuery and
+Snowflake runs need `--allow-cloud` and the target named in `PULSE_INTEGRATION_CONFIRM`, and
+have not been executed.
 
 ## Infrastructure
 
@@ -167,6 +171,7 @@ Each with its context and cost in [docs/decisions.md](docs/decisions.md). The ma
 - The unit of work is a brand-month slice, replaced whole: idempotent reruns, restatements
   absorbed, one file per brand-month.
 - A failed brand is skipped, never cleared; only a run where every brand fails is an error.
+  A day it is missing from has no share for its category, rather than an inflated one.
 - One set of models for three warehouses; engine differences are configs and two macros.
 - Incremental runs replace whole days on every engine, so they equal a full rebuild inside
   the lookback window (tested); buzz events stay a full rebuild because they are sparse.
@@ -180,7 +185,8 @@ Each with its context and cost in [docs/decisions.md](docs/decisions.md). The ma
   project lost billing: compile, parse and unit tests are the evidence for both. Type and
   rounding behaviour on those engines is unverified until `integration.yml` runs.
 - A correction older than the 3-day lookback needs `dbt build --full-refresh`; the build
-  fails on `assert_history_matches_the_lake` until it is done.
+  fails on `assert_history_matches_the_lake` until it is done. A change to a mart's
+  logic needs one too, and no test notices: an incremental run applies it to the last days only.
 - The Snowflake loader reloads the whole lake each time and reads a local lake only.
 - The hierarchical checksum can in principle collide, and floats are compared by
   statistics; `--exact` is the full comparison.
@@ -203,7 +209,8 @@ nothing; the controls exist so that a mistake stays cheap.
   suspends the warehouse, transient bronze, one day of Time Travel, no clustering keys.
 - **GCS and Artifact Registry:** noncurrent lake versions expire after 30 days; images older
   than 30 days are deleted, the 10 newest kept.
-- **Benchmarks** on cloud warehouses are opt-in (`--allow-cloud`) and report estimated cost
+- **Benchmarks** on cloud warehouses are opt-in (`--allow-cloud`, and the target confirmed by
+  name, because its bronze and marts are overwritten) and report estimated cost
   from billed bytes or rebuilt warehouse running periods, with the prices passed in. No
   cloud cost has been measured yet ([docs/benchmarks.md](docs/benchmarks.md#cost-model)).
 

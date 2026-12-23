@@ -11,6 +11,8 @@ days. Appending daily files would pile up thousands of fragments and double-coun
 **Decision.** Ingestion splits each brand's rows by month and replaces that month's parquet file
 as a whole: locally by writing next to the live file and renaming over it, on GCS by an upload
 that publishes atomically when it completes. A rerun of the same window produces the same files.
+Because files are replaced whole, a run fetches whole months whatever window it is given: from
+the first day of the first month to the end of the last one, or to yesterday.
 
 **Cost.** A one-day restatement rewrites the whole month's file for that brand. At about 30 rows
 per file that is nothing here; with wide or high-volume daily data it would be.
@@ -22,23 +24,36 @@ normal. Failing the run would block every other brand; writing without it would 
 
 **Decision.** A brand that fails after its retries keeps its previous files. The run writes the
 rest and logs one ERROR naming every skipped brand with its cause. Only a run where every brand
-failed is an error, and then the lake is not touched. The publishing refresh runs with `--strict`
-instead, so a snapshot never ships a year with a brand missing.
+failed is an error, and then the lake is not touched. An answer that ends before the days the lake
+already holds is a failure too: replacing the files with it would delete days. The publishing
+refresh runs with `--strict` instead, so a snapshot never ships a year with a brand missing, or
+with one brand's last day behind the others'.
 
-**Cost.** The daily run refetches only the last `PULSE_LOOKBACK_DAYS` (3). A brand that keeps
-failing for longer leaves a gap the next runs do not reach; the dbt test for missing days
-catches it, and closing it takes a manual `make backfill`.
+Downstream, a day an active brand is missing from has no share for anyone in its category: shares
+of the brands that did arrive would be overstated, and could name the wrong leader. The views stay,
+the dashboard shows the category's last complete day, and the next run fills the shares in. A brand
+counts from its first day in the data, so a new one does not blank the history before it.
+
+**Cost.** The daily run refetches the month of the last `PULSE_LOOKBACK_DAYS` (3) days. A brand
+missing for longer than those days fails the build on staging, before any mart is replaced; a gap
+that reaches into an earlier month takes a manual `make backfill`. If the source takes back a day it
+had published, the brand is refused with an ERROR on every run until a later day appears; to accept
+less for a month that is over, its file has to be deleted by hand first.
 
 ## 3. Quiet days are written as zero, up to the last day the API returned
 
 **Context.** The API leaves out days with zero views. If those stayed absent, a missing row could
 mean a quiet day or a failed load, and the 7-day windows would count the wrong number of days.
 
-**Decision.** Ingestion writes the missing days as 0 between the window start and the last day
-the API returned. Days after that stay absent, since they may simply not be published yet.
+**Decision.** Ingestion writes the missing days as 0 up to the last day the API returned for the
+current title. Days after that stay absent, since they may simply not be published yet. The zeros
+start at the window start if the lake holds the brand's previous month, and at the first day the
+API returned if not: before that the article did not exist, and zeros there would make its first
+ordinary days look like buzz.
 
 **Cost.** A day the API drops inside that range because of its own data gap is stored as a real
-zero. Nothing downstream can tell the two apart.
+zero. Nothing downstream can tell the two apart. A series whose first days are truly quiet starts
+a few days late.
 
 ## 4. A brand is a current title plus its former titles
 
@@ -47,10 +62,13 @@ history stays on the old title, and three renamed brands showed a fraction of th
 
 **Decision.** The registry lists a current title and the former ones, and their views are summed.
 `pulse check-registry` fails if a current title is a redirect or a former one no longer
-redirects to it. The daily refresh runs it before the dbt build.
+redirects to it. The daily refresh runs it before the dbt build. `pulse ingest` makes the same
+check first and skips such a brand like any failed one, with an ERROR naming it, so the Google
+Cloud pipeline, which has no separate check, raises its alert instead of loading a trickle.
 
 **Cost.** A rename on Wikipedia fails the refresh, and the snapshot keeps the previous day until
-someone updates the registry row.
+someone updates the registry row; on Google Cloud the brand's category has no new shares until
+then. If the check itself cannot run, ingestion logs an ERROR and goes on unverified.
 
 ## 5. The registry is the dbt seed, read by ingestion too
 
@@ -58,7 +76,10 @@ someone updates the registry row.
 Two copies would drift.
 
 **Decision.** `transform/seeds/brands.csv` is the single registry: dbt loads it as a seed and
-ingestion reads the same file. Adding a brand is one CSV row and no code change.
+ingestion reads the same file. Adding a brand is one CSV row and no code change. Retiring one is
+`is_active` set to `false`: ingestion stops and its history stays in the marts. Deleting the row
+instead fails the build on the staging relationships test for as long as the brand's files are in
+the lake, and a `--full-refresh` does not change that.
 
 **Cost.** On Google Cloud the CSV ships inside the container image (`PULSE_BRANDS_CSV` in the
 Dockerfile), so a new brand still means building and pushing the image before the next run.
@@ -66,7 +87,7 @@ Dockerfile), so a new brand still means building and pushing the image before th
 ## 6. One dbt project for DuckDB, BigQuery and Snowflake
 
 **Context.** The pipeline has to run with no cloud account (locally, in CI, in the refresh
-Action), in production on BigQuery, and on Snowflake.
+Action), in the cloud on BigQuery, and on Snowflake.
 
 **Decision.** The same models run on all three, and the differences stay out of the business
 logic: the source reads the lake by `external_location` on DuckDB and as `bronze.pageviews`
@@ -77,7 +98,8 @@ credentials and parses the result with sqlglot in each dialect.
 
 **Cost.** Every model is limited to SQL all three accept, and a parser is not a warehouse:
 CI catches syntax a dialect lacks, not a type or rounding difference. Those show up only in
-a live run with reconciliation (`integration.yml`), which has not been executed for Snowflake.
+a live run with reconciliation (`integration.yml`), which has not been executed for BigQuery or
+Snowflake.
 
 ## 7. An incremental daily mart that replaces whole days
 
@@ -238,5 +260,10 @@ times and the AUTO_SUSPEND setting, bills each at least 60 s, and reports cloud 
 separately. Cost figures are labelled as estimates; none is compared across warehouses
 until a real run's metering history exists.
 
-**Cost.** Still a model: it assumes a dedicated warehouse, suspended at the start.
+The queries come from `query_history_by_user`, because dbt, the loader and each benchmark query
+run in sessions of their own; an id the history does not return fails the run instead of costing
+nothing.
+
+**Cost.** Still a model: it assumes a dedicated warehouse, suspended at the start, and has not met
+a real query history yet.
 

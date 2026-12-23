@@ -106,6 +106,11 @@ differences below it follow from that.
 | `gold.fct_share_of_attention` | brand_id, view_date | category | views, shares, 7-day averages, WoW |
 | `gold.fct_buzz_events` | brand_id, view_date | category | views, baseline, lift, z-score |
 
+`_loaded_at` is compared by value in staging, where equal stamps show that both sides read the
+same files. In `fct_brand_daily` only its presence, type and nulls are compared, and the report
+says so: ingestion restamps a whole month while an incremental build copies the last days, so a
+table built daily and a fresh build of the same lake keep different stamps for the same views.
+
 ## Normalisation
 
 Pulled rows are converted to one type system before any comparison: column names to lower
@@ -136,8 +141,8 @@ every run.
 Doubles match when `|a - b| <= abs_tol + 1e-9 * max(|a|, |b|)`. The relative term absorbs
 summation order, which differs between engines and thread counts; `abs_tol` is zero except
 for columns the model rounds (`lift`, `z_score` to 0.01, `baseline_views` to 1), where two
-engines can land on either side of a rounding boundary. Integers, strings, dates and
-timestamps must match exactly.
+engines can land on either side of a rounding boundary. Integers, decimals, strings, dates and
+timestamps must match exactly, in both modes.
 
 ## Edge cases under test
 
@@ -153,7 +158,10 @@ ingestion code and asserts either equality with a clean rebuild or a named failu
 | Incremental DuckDB run | compiled SQL bounds the lake folders it reads |
 | Duplicate records (a second file for one brand-month) | build fails on `unique_key` of staging |
 | Missing date inside a brand's series | build fails on `assert_no_missing_days` |
-| A brand that stopped loading | build fails on `assert_active_brands_are_current` |
+| A brand that stopped loading | build fails on `assert_active_brands_are_current` with every mart untouched; no `--full-refresh` needed when it returns |
+| One brand's last day has not arrived | its category has no share for that day, the other categories do; the next run fills it in and equals a full refresh |
+| A retired brand (`is_active` false) | its category keeps its shares |
+| A source that answers but publishes no new day | `dbt source freshness` fails on `pageviews_days` once the newest day is 4 days back |
 | Unexpected NULL views | build fails on `not_null` |
 | A column added to a lake file | ignored; output equals the build without it |
 | Repeated ingestion of the same window | same lake rows, same marts |

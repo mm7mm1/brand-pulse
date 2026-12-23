@@ -67,7 +67,7 @@ reconcile:            ## make reconcile RIGHT=snowflake [LEFT=duckdb:data/wareho
 	$(BIN)/pulse reconcile $(or $(LEFT),duckdb:data/warehouse.duckdb) $(RIGHT) \
 		--report data/reconciliation.md --json data/reconciliation.json
 
-bench:                ## make bench [BRANDS=15 DAYS=365 REPEATS=5]; cloud needs ARGS=--allow-cloud
+bench:                ## make bench [BRANDS=15 DAYS=365 REPEATS=5]; cloud overwrites its target: docs/benchmarks.md
 	$(BIN)/pulse bench --warehouse $(or $(WAREHOUSE),duckdb) --brands $(or $(BRANDS),15) \
 		--days $(or $(DAYS),365) --repeats $(or $(REPEATS),5) $(ARGS)
 

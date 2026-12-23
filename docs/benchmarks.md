@@ -26,7 +26,9 @@ Columns in the results:
   (project parse, manifest, adapter start). For small datasets this fixed cost dominates.
 - **warehouse s** - what the engine reports. For dbt phases it is the sum of node
   execution times; with 4 threads it can exceed wall time (the `tests` phase does).
-  BigQuery: job statistics. Snowflake: `query_history_by_session` for the phase's query ids.
+  BigQuery: job statistics. Snowflake: `query_history_by_user` for the phase's query ids, since
+  dbt, the loader and each query run in sessions of their own. An id missing from the history
+  fails the run.
 - **process CPU s** - `time.process_time()` of the harness process. Meaningful for DuckDB,
   which runs in-process; meaningless for cloud warehouses.
 - **peak RSS** - `ru_maxrss` of the whole run, not of one phase.
@@ -51,7 +53,7 @@ subtracted. Storage of a few MB is not priced.
 
 **Snowflake**: a warehouse bills per second while it runs, at least 60 seconds per resume,
 and runs on for AUTO_SUSPEND seconds after its last query. The estimate rebuilds those
-periods from the queries' start and end times (`query_history_by_session`):
+periods from the queries' start and end times (`query_history_by_user`):
 
 | Input | Source | Effect |
 |---|---|---|
@@ -66,8 +68,9 @@ Summing execution times instead - what the first version of this harness did - u
 badly for short queries: three 2-second queries 70 seconds apart bill 186 seconds, not 6.
 The estimate is still a model: it assumes a dedicated warehouse, suspended when the run
 starts, and Snowflake may suspend later than AUTO_SUSPEND. Each phase is costed as if it
-started cold; `snowflake_estimate` in the results covers the whole run, where consecutive
-phases share periods. The bill is in `SNOWFLAKE.ACCOUNT_USAGE.WAREHOUSE_METERING_HISTORY`,
+started cold; `snowflake_estimate` in the results covers the whole run - loads, dbt,
+queries and reconciliation - where consecutive phases share periods. It knows only the query ids
+those report: dbt gives one per model or test, not its metadata queries. The bill is in `SNOWFLAKE.ACCOUNT_USAGE.WAREHOUSE_METERING_HISTORY`,
 up to three hours later:
 
 ```sql
@@ -121,7 +124,9 @@ What the numbers show, and only that:
 ## Incremental marts: before and after
 
 Same machine, same generator, 730 days, three independent `pulse bench` runs per scale and
-version (`bench/results/incremental-before-after.*`). Each phase runs once per run, so wall
+version (`bench/results/incremental-before-after.*`). The after runs measured the change before
+it was committed: every run records git 52a4099 with uncommitted changes, and the change landed as
+e2637f1. Each phase runs once per run, so wall
 times are single samples; dbt execution seconds per model are the steadier measure.
 Median (range):
 
@@ -152,26 +157,35 @@ Median (range):
   the only change on that path, reading the month folder as a column, costs nothing
   measurable in isolation (0.771 against 0.778 s on 12,000 files): most likely machine noise.
 - The new `assert_history_matches_the_lake` reads the whole lake, so tests take 3.9 s longer at
-  1,500 brands, and a whole daily `dbt build` (models plus tests) is no faster than
-  before at that size. It detects the backfills and old corrections that incremental runs
+  1,500 brands and 1.4 s longer at 500. A whole daily `dbt build` is therefore not faster:
+  models plus tests, two phases timed separately and added, went from 14.1 to 14.5 s at 1,500
+  brands and from 5.4 to 8.1 s at 500. The test detects the backfills and old corrections that incremental runs
   cannot see, which nothing detected before. It is tagged `full_lake_scan`: a large deployment can
   run `dbt build --exclude tag:full_lake_scan` daily and the full build weekly. The other tests are
   dominated by the not-null and relationship tests on the staging view, each of which also
   scans the lake; moving them to `fct_brand_daily` would be the next saving, at the price of
-  testing the source less directly.
+  testing the source less directly. Since these runs `assert_no_missing_days` and
+  `assert_active_brands_are_current` have moved the other way, from the mart to staging, so that a
+  broken series stops the build before a mart is replaced: two more scans, not measured here.
 - Mart queries stay under 5 ms: the marts are one row per brand and day.
 
 ## BigQuery and Snowflake
 
 Not executed. Running them needs `--allow-cloud`, credentials and an account that bills,
-and the user's approval for each run. `tests/test_bench.py` covers only the opt-in guard,
-report rendering and spec parsing; the cloud branches (job statistics,
-`query_history_by_session`, the Snowflake load phases) have not run against a real account.
+and the user's approval for each run. The run overwrites its target: bronze, the registry and
+the marts are replaced with synthetic data and not restored, and on BigQuery synthetic files are
+written into the lake `PULSE_LAKE_URI` names. So the target must be an isolated development
+database or project, and the run starts only when `PULSE_INTEGRATION_CONFIRM` names it, as for
+[`pulse integration`](integration.md). `tests/test_bench.py` covers the two guards, report
+rendering, spec parsing, and the query-history lookup against a simulated history; the cloud
+branches (job statistics, `query_history_by_user`, the Snowflake load phases) have not run
+against a real account.
 
 ## Reproduce
 
 ```bash
 make bench BRANDS=150 DAYS=730 REPEATS=5
 pulse bench-reconcile --brands 1500 --days 730 --repeats 3   # full vs hierarchical reconciliation
-pulse bench --warehouse snowflake --brands 150 --days 730 --allow-cloud   # billable
+PULSE_INTEGRATION_CONFIRM=BRAND_PULSE_DEV \
+  pulse bench --warehouse snowflake --brands 150 --days 730 --allow-cloud   # billable, overwrites the target
 ```

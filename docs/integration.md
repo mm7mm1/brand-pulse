@@ -2,8 +2,8 @@
 
 Everything in CI runs without credentials: DuckDB builds for real, BigQuery and Snowflake
 SQL is only compiled and parsed. `pulse integration` is the step that executes the project
-on a real warehouse and proves it agrees with the DuckDB reference. It has not been run
-against BigQuery or Snowflake yet.
+on a real warehouse and checks that it agrees with the DuckDB reference. It has not been
+run against BigQuery or Snowflake yet.
 
 ## What a run does
 
@@ -15,7 +15,7 @@ and into the target. After each step both reconciliation modes must pass:
 | full_refresh | load the lake, `dbt build --full-refresh` | |
 | correction | the source restates its last 3 days; load, `dbt build` | marts change only on the restated days or later |
 | repeat | load and build again, no new data | marts unchanged |
-| failure | Snowflake: a load fails before COMMIT; every target: a build fails at its first mart (an invalid variable); BigQuery: a build refused by `maximum_bytes_billed` | bronze (Snowflake) and the marts unchanged |
+| failure | Snowflake: a load fails before COMMIT; every target: a build fails at its first mart (a lookback no date can hold); BigQuery: a build refused by `maximum_bytes_billed` | bronze (Snowflake) and the marts unchanged |
 | recovery | load and build normally | |
 
 Then the run drops what it built: Snowflake tables and views in BRONZE, SILVER, GOLD and
@@ -25,6 +25,9 @@ also runs after a failed step; `--keep` skips it for debugging.
 ```bash
 pulse integration --warehouse duckdb    # the same scenario on a second DuckDB file; in CI
 ```
+
+The run refuses to start unless `PULSE_INTEGRATION_CONFIRM` names the target: the Snowflake
+database, the GCP project, or the path in `duckdb:<path>` when that file already exists.
 
 ## Checklist before the first cloud run
 
