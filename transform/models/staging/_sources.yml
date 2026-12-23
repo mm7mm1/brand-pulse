@@ -25,3 +25,16 @@ sources:
             description: >
               When the slice was fetched, as an absolute instant (TIMESTAMPTZ in DuckDB,
               TIMESTAMP in BigQuery, TIMESTAMP_TZ in Snowflake); a whole month shares one value.
+      # The same files, checked by the newest day they hold. _loaded_at says when ingestion
+      # ran: a source that keeps answering but publishes no new day stays fresh by it forever.
+      # A day counts from its midnight, so this fails once the newest day is 4 days back -
+      # one more than the lookback, which is what the daily run can still catch up on
+      - name: pageviews_days
+        identifier: pageviews
+        description: bronze.pageviews again, for freshness of view dates; no model reads it.
+        meta:
+          external_location: "{{ env_var('PULSE_LAKE_URI', '../data/lake') }}/pageviews/*/*.parquet"
+        loaded_at_field: cast(date as timestamp)
+        freshness:
+          warn_after: {count: 3, period: day}
+          error_after: {count: 4, period: day}

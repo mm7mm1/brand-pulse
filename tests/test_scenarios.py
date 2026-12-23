@@ -8,7 +8,7 @@ These run dbt in-process (~1-2 s per build) and need dbt-duckdb, as in CI.
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 
 import duckdb
@@ -31,7 +31,6 @@ from pulse.warehouses import DuckDBSession  # noqa: E402
 TRANSFORM = REPO_ROOT / "transform"
 END = date(2026, 11, 30)
 START = END - timedelta(days=89)
-NOW = datetime(2026, 12, 1, 6, tzinfo=UTC)
 
 
 class Workspace:
@@ -42,8 +41,11 @@ class Workspace:
         self.monkeypatch = monkeypatch
 
     def ingest(self, start: date, end: date, adjust: Callable | None = None) -> None:
+        """A run on the morning after `end`: the clock, and _loaded_at with it, moves on
+        between two ingestions as it does in production."""
+        now = datetime.combine(end + timedelta(days=1), time(6), UTC)
         run(
-            load_brands(), SyntheticClient(adjust=adjust), Lake(str(self.lake)), start, end, now=NOW
+            load_brands(), SyntheticClient(adjust=adjust), Lake(str(self.lake)), start, end, now=now
         )
 
     def dbt(self, db: str, *args: str):
@@ -71,6 +73,15 @@ class Workspace:
         finally:
             left.close()
             right.close()
+
+    def rows(self, db: str, sql: str) -> list[tuple]:
+        with duckdb.connect(str(self.root / db)) as con:
+            return con.execute(sql).fetchall()
+
+    def drop_from(self, brand: str, day: date) -> None:
+        """The brand's files as they are when its days from `day` on have not arrived."""
+        for month in {f"{day + timedelta(days=d):%Y-%m}" for d in range((END - day).days + 1)}:
+            self.rewrite_slice(brand, month, lambda t: t.filter(pc.less(t["date"], day)))
 
     def slice_path(self, brand: str, month: str) -> Path:
         return self.lake / "pageviews" / f"month={month}" / f"{brand}.parquet"
@@ -176,11 +187,25 @@ def test_a_missing_day_fails_the_build(ws):
 
 
 def test_a_brand_that_stopped_loading_fails_the_build(ws):
-    cutoff = END - timedelta(days=15)
-    for month in {f"{END - timedelta(days=d):%Y-%m}" for d in range(5, 16)}:
-        ws.rewrite_slice("puma", month, lambda t: t.filter(pc.less(t["date"], cutoff)))
+    ws.build("a.duckdb")
+    ws.ingest(END - timedelta(days=4), END)
+    ws.drop_from("puma", END - timedelta(days=4))
     res = ws.dbt("a.duckdb", "build")
-    assert "assert_active_brands_are_current" in failed(res)
+    assert failed(res) == {"assert_active_brands_are_current"}
+
+    # The build stopped before the first mart: all of them still end on the same earlier day
+    last_days = ws.rows(
+        "a.duckdb",
+        "select max(view_date) from gold.fct_brand_daily union all "
+        "select max(view_date) from gold.fct_share_of_attention",
+    )
+    assert last_days == [(END - timedelta(days=5),)] * 2
+
+    # and the brand's return needs no full refresh
+    ws.ingest(END - timedelta(days=2), END)
+    ws.build("a.duckdb")
+    ws.build("b.duckdb", "--full-refresh")
+    assert ws.reconcile("a.duckdb", "b.duckdb").ok
 
 
 def test_unexpected_null_fails_the_build(ws):
@@ -218,3 +243,95 @@ def test_repeated_ingestion_is_idempotent(ws):
     assert all(data(f).equals(t) for f, t in before.items())
     ws.build("a.duckdb")
     assert ws.reconcile("a.duckdb", "b.duckdb").ok
+
+
+def test_a_late_brand_leaves_its_category_without_a_share_until_it_arrives(ws):
+    ws.build("a.duckdb")
+    ws.ingest(END - timedelta(days=4), END)
+    ws.drop_from("puma", END)  # answered 429, or its last day is not published yet
+    ws.build("a.duckdb")
+
+    last_day = ws.rows(
+        "a.duckdb",
+        "select category, count(*), count(share_of_attention), count(share_7d_avg), "
+        "count(views_7d_avg) from gold.fct_share_of_attention "
+        f"where view_date = date '{END}' group by category order by category",
+    )
+    assert last_day == [
+        ("ai_assistants", 5, 5, 5, 5),
+        ("sportswear", 4, 0, 0, 4),  # the four that arrived keep their views, not a share
+        ("streaming", 5, 5, 5, 5),
+    ]
+    [(day_before,)] = ws.rows(
+        "a.duckdb",
+        "select count(share_7d_avg) from gold.fct_share_of_attention "
+        f"where category = 'sportswear' and view_date = date '{END - timedelta(days=1)}'",
+    )
+    assert day_before == 5
+
+    # The incomplete day is the same in a full rebuild, and the next run completes it
+    ws.build("b.duckdb", "--full-refresh")
+    assert ws.reconcile("a.duckdb", "b.duckdb").ok
+    ws.ingest(END - timedelta(days=2), END)
+    ws.build("a.duckdb")
+    ws.build("b.duckdb", "--full-refresh")
+    report = ws.reconcile("a.duckdb", "b.duckdb")
+    assert report.ok, report.to_markdown()
+    [(without_share,)] = ws.rows(
+        "a.duckdb",
+        "select count(*) from gold.fct_share_of_attention where share_of_attention is null",
+    )
+    assert without_share == 0
+
+
+def test_a_retired_brand_does_not_hold_back_its_category(ws):
+    ws.build("a.duckdb")
+    ws.ingest(END - timedelta(days=4), END)
+    ws.drop_from("puma", END - timedelta(days=4))
+    ws.rows("a.duckdb", "update config.brands set is_active = false where brand_id = 'puma'")
+    ws.build("a.duckdb", "--exclude", "resource_type:seed")  # the seed would reactivate it
+    [(shares,)] = ws.rows(
+        "a.duckdb",
+        "select count(share_of_attention) from gold.fct_share_of_attention "
+        f"where category = 'sportswear' and view_date = date '{END}'",
+    )
+    assert shares == 4
+
+
+def test_seven_day_averages_start_with_seven_days_and_the_weekly_change_with_two_weeks(ws):
+    ws.build("a.duckdb")
+    first_days = ws.rows(
+        "a.duckdb",
+        """
+        select distinct
+            min(view_date) filter (views_7d_avg is not null) - min(view_date),
+            min(view_date) filter (share_7d_avg is not null) - min(view_date),
+            min(view_date) filter (views_wow_change is not null) - min(view_date)
+        from gold.fct_share_of_attention group by brand_id
+        """,
+    )
+    assert first_days == [(6, 6, 13)]
+
+
+@pytest.mark.parametrize(("days_behind", "stale"), [(1, False), (3, False), (4, True), (20, True)])
+def test_freshness_fails_when_the_source_stops_publishing(ws, days_behind, stale):
+    # Fetched a moment ago, so _loaded_at is fresh in every case
+    today = datetime.now(UTC).date()
+    last = today - timedelta(days=days_behind)
+    for f in ws.lake.rglob("*.parquet"):
+        f.unlink()
+    run(
+        load_brands(),
+        SyntheticClient(),
+        Lake(str(ws.lake)),
+        last - timedelta(days=5),
+        last,
+        now=datetime.now(UTC),
+    )
+    for f in (ws.lake / "pageviews").rglob("*.parquet"):
+        table = pq.ParquetFile(f).read()
+        pq.write_table(table.filter(pc.less_equal(table["date"], last)), f)
+
+    res = ws.dbt("a.duckdb", "source", "freshness")
+    assert failed(res) == ({"pageviews_days"} if stale else set())
+    assert res.success is not stale
